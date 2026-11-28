@@ -6,6 +6,8 @@
 // (libera la memoria en las tablets viejas). Se usa el núcleo con SIMD: anda desde Chromium 91 (WebView 95 en
 // Android 5 y 106 en Android 6); sin SIMD, ocrSupported() da false y la app lo avisa.
 
+import { isNative } from './native.js';
+
 const LANGS = 'spa+eng';
 const IDLE_MS = 120000;
 const MAX_SIDE = 2400; // achicar fotos grandes (memoria de las tablets)
@@ -47,7 +49,8 @@ async function getWorker() {
         langPath: dir.replace(/\/$/, ''),
         workerBlobURL: false, // worker del mismo origen: en la web lo cubre el service worker (sin conexión)
         cacheMethod: 'none', // los datos ya están en la app (y en la web, en la caché del service worker)
-        gzip: true,
+        // En el APK no hay .gz: al armarlo, Android saca la extensión y guarda los datos descomprimidos (v0.5.1).
+        gzip: !isNative,
         logger: (m) => progressCb?.(STATUS[m.status] || 'Preparando el lector…', m.status === 'recognizing text' ? m.progress : null),
       });
     })();
