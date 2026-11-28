@@ -18,7 +18,11 @@ const r = await p.evaluate(async () => {
   // 3) segunda lectura (worker reutilizado)
   const t1 = performance.now();
   const r2 = await window.ocr.readImageText(document.getElementById('i'));
-  return { sup, rc, r, again: Math.round(performance.now() - t1), same: r2.text === r.text, log: log.slice(0, 12) };
+  const again = Math.round(performance.now() - t1);
+  // 4) la foto como archivo (Blob), como llega de la cámara o la galería (v0.5.3)
+  const blob = await (await fetch('ticket.webp')).blob();
+  const r3 = await window.ocr.readImageText(new File([blob], 'ticket.webp', { type: blob.type }));
+  return { sup, rc, r, again, same: r2.text === r.text, blob: r3.text === r.text, blobText: r3.text, blobConf: r3.confidence, log: log.slice(0, 12) };
 });
 console.log(JSON.stringify(r, null, 1), 'ms', Date.now() - t0);
 await b.close();

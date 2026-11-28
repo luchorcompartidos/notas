@@ -8,7 +8,10 @@ E=/opt/npm-tools/node_modules/.bin/esbuild; export NODE_PATH=/opt/npm-tools/node
 [ -d $G/tesseract.js-core ] || GIT_LFS_SKIP_SMUDGE=1 git clone -q --depth 1 https://github.com/naptha/tesseract.js-core $G/tesseract.js-core
 cp -r pruebas/ocr/shims $T/ && cp pruebas/ocr/run.mjs $T/
 echo "import T from '$G/tesseract.js/src/index.js'; export default T;" > $T/shims/tess.js
-echo "import * as o from '$R/src/ocr.js'; window.ocr = o;" > $T/entry.js
+# ocr.js importa ./native.js (Capacitor, desde la v0.5.1): en la prueba va una copia con isNative = false.
+sed "s#from './native.js'#from './shims/native.js'#" $R/src/ocr.js > $T/ocr.js
+echo "export const isNative = false;" > $T/shims/native.js
+echo "import * as o from './ocr.js'; window.ocr = o;" > $T/entry.js
 cd $T
 $E $G/tesseract.js/src/worker-script/browser/index.js --bundle --format=iife --platform=browser --log-level=warning --define:global=self \
   --alias:idb-keyval=./shims/idb.js --alias:wasm-feature-detect=./shims/wfd.js --alias:zlibjs=./shims/zlib.js \

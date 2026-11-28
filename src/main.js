@@ -1379,7 +1379,7 @@ function bindCellPress() {
   });
 }
 
-/* ---------- Imágenes: leer el texto (OCR, v0.5.0) ---------- */
+/* ---------- Imágenes: leer el texto (OCR, v0.5.0; foto original y varias imágenes, v0.5.3) ---------- */
 // Mantener apretada una imagen de la nota (o clic derecho en la PC; Shift + clic derecho = menú del navegador)
 // abre su menú con «Leer el texto de la imagen…». También en notas de solo lectura (sin «Insertar»).
 let imgMenuAt = 0;
@@ -1417,15 +1417,30 @@ function bindImagePress() {
   });
 }
 
+// Foto original (sin achicar a 1280 px) de las imágenes agregadas o compartidas mientras la app está abierta (v0.5.3):
+// se lee esa, que da mejor resultado. Clave = el src guardado en la nota. Se guardan pocas (memoria de las tablets);
+// los archivos (File) casi no ocupan memoria, las data URL de «Compartir con…» sí: tope de ~40 M caracteres.
+const ocrOriginals = new Map();
+function rememberOriginal(src, original) {
+  if (!src || !original) return;
+  ocrOriginals.delete(src);
+  ocrOriginals.set(src, original);
+  const size = () => [...ocrOriginals.values()].reduce((t, v) => t + (typeof v === 'string' ? v.length : 0), 0);
+  while (ocrOriginals.size > 8 || (ocrOriginals.size > 1 && size() > 40e6)) ocrOriginals.delete(ocrOriginals.keys().next().value);
+}
+const originalOf = (src) => (src ? ocrOriginals.get(src) || null : null);
+
 function openImageMenu(x, y, img) {
   haptic();
   const ok = ocrSupported();
-  const loaded = img.complete && img.naturalWidth > 1 && !img.classList.contains('img-loading');
+  const pos = imagePos(img, null);
+  const hasOriginal = !!originalOf(pos != null ? editor?.state.doc.nodeAt(pos)?.attrs.src : null);
+  const loaded = hasOriginal || (img.complete && img.naturalWidth > 1 && !img.classList.contains('img-loading'));
   openMenu({ getBoundingClientRect: () => ({ left: x, right: x, top: y, bottom: y, width: 0, height: 0 }) }, [
     {
       label: `${icon('textScan')} ${ok ? (loaded ? 'Leer el texto de la imagen…' : 'Leer el texto (la imagen todavía se está cargando)') : 'Leer el texto: este navegador no puede (le falta WebAssembly con SIMD)'}`,
       disabled: !ok || !loaded,
-      onClick: () => openOcrSheet(img),
+      onClick: () => openOcrSheet({ img }),
     },
   ]);
   $('#menu').classList.add('cell-menu');
@@ -1438,49 +1453,77 @@ function imagePos(img, src) {
   editor.state.doc.descendants((node, pos) => {
     if (found != null) return false;
     if (node.type.name !== 'image') return true;
-    if (editor.view.nodeDOM(pos) === img) found = pos;
-    else if (bySrc == null && node.attrs.src === src) bySrc = pos;
+    if (img && editor.view.nodeDOM(pos) === img) found = pos;
+    else if (bySrc == null && src && node.attrs.src === src) bySrc = pos;
     return false;
   });
   return found ?? bySrc;
 }
 
+// El <img> que dibuja la imagen con ese src (para leerla si no está la original).
+function imageElOf(src) {
+  const pos = imagePos(null, src);
+  if (pos == null) return null;
+  const el = editor.view.nodeDOM(pos);
+  return el?.tagName === 'IMG' ? el : el?.querySelector?.('img') || null;
+}
+
 const textToParagraphs = (text) => text.split('\n').map((l) => (l ? { type: 'paragraph', content: [{ type: 'text', text: l }] } : { type: 'paragraph' }));
 
-function openOcrSheet(img) {
+// Panel de lectura. Una imagen: { img } (mantenerla apretada) o { src }. Varias seguidas (v0.5.3): { src, queue, index }
+// con queue = los src en orden; «Insertar» o «Siguiente imagen» pasan a la próxima. fromPhoto: nota nueva desde una
+// foto (no ofrece «Nota nueva», que ya lo es, y deja elegir si la foto queda en la nota).
+function openOcrSheet({ img = null, src: src0 = null, queue = null, index = 0, fromPhoto = false } = {}) {
   if (!editor) return;
   const noteId = state.current?.id;
-  const pos0 = imagePos(img, null);
-  const src = pos0 != null ? editor.state.doc.nodeAt(pos0)?.attrs.src : null;
+  const pos0 = imagePos(img, src0);
+  const src = src0 || (pos0 != null ? editor.state.doc.nodeAt(pos0)?.attrs.src : null);
+  const source = originalOf(src) || img || imageElOf(src);
+  if (!source) { snackbar('La imagen ya no está en la nota'); return; }
+  const total = queue ? queue.length : 1;
+  const more = !!queue && index + 1 < total;
+  const several = total > 1;
   const editable = () => editor && editor.isEditable && !$('#toolbar').hidden && state.current?.id === noteId;
+  const nextBtn = more ? `<button class="text-btn ripple ocr-next">Siguiente imagen</button>` : '';
   openSheet(`<div class="ocr" id="ocr-box">
-    <h2 class="sheet-title">${icon('textScan')} Leer el texto de la imagen</h2>
+    <h2 class="sheet-title">${icon('textScan')} Leer el texto de la imagen${several ? ` <span class="ocr-count">${index + 1} de ${total}</span>` : ''}</h2>
     <div class="ocr-run">
       <p class="sheet-text" id="ocr-status">Preparando la imagen…</p>
       <div class="ocr-bar"><div class="ocr-fill"></div></div>
       <p class="sheet-text ocr-note">La imagen no sale del dispositivo. La primera vez tarda un poco más (en una tablet vieja, hasta medio minuto).</p>
-      <div class="sheet-actions"><span class="spacer"></span><button class="text-btn ripple" id="ocr-cancel">Cancelar</button></div>
+      <div class="sheet-actions"><span class="spacer"></span><button class="text-btn ripple" id="ocr-cancel">${several ? 'Cancelar todo' : 'Cancelar'}</button></div>
     </div>
     <div class="ocr-done" hidden>
       <p class="sheet-text" id="ocr-info"></p>
       <textarea id="ocr-text" class="paste-box ocr-text" rows="8" spellcheck="false"></textarea>
-      <div class="sheet-actions sheet-actions-wrap">
+      ${fromPhoto ? '<label class="tbl-check ocr-keep"><input type="checkbox" id="ocr-keep" checked> Dejar la foto en la nota</label>' : ''}
+      <div class="sheet-actions sheet-actions-wrap ocr-actions">
         <button class="text-btn ripple" id="ocr-copy">${icon('copy')}<span>Copiar</span></button>
-        <button class="text-btn ripple" id="ocr-new">${icon('add')}<span>Nota nueva</span></button>
+        ${fromPhoto || queue ? '' : `<button class="text-btn ripple" id="ocr-new">${icon('add')}<span>Nota nueva</span></button>`}
+        ${nextBtn}
         <span class="spacer"></span>
         <button class="filled-btn ripple" id="ocr-insert">Insertar debajo de la imagen</button>
       </div>
+      ${more ? `<div class="sheet-actions ocr-next-row" hidden><span class="spacer"></span>${nextBtn}</div>` : ''}
     </div>
   </div>`, async (body) => {
     const box = body.querySelector('#ocr-box');
     const fill = box.querySelector('.ocr-fill');
     const alive = () => box.isConnected && $('#sheet').classList.contains('open');
+    const goNext = () => {
+      closeOverlays();
+      if (!more) return;
+      setTimeout(() => {
+        if (state.current?.id === noteId && editor) openOcrSheet({ src: queue[index + 1], queue, index: index + 1 });
+      }, 260);
+    };
+    box.querySelectorAll('.ocr-next').forEach((b) => b.addEventListener('click', goNext));
     // Si se cierra el panel (atrás, tocar afuera u otro panel), se cancela la lectura.
     const watch = setInterval(() => { if (!alive()) { clearInterval(watch); cancelOcr(); } }, 400);
     box.querySelector('#ocr-cancel').addEventListener('click', () => { cancelOcr(); closeOverlays(); });
     let res = null; let failed = '';
     try {
-      res = await readImageText(img, {
+      res = await readImageText(source, {
         onProgress: (text, p) => {
           if (!alive()) return;
           box.querySelector('#ocr-status').textContent = p == null ? text : `${text} ${Math.round(p * 100)} %`;
@@ -1501,10 +1544,13 @@ function openOcrSheet(img) {
     done.hidden = false;
     const ta = box.querySelector('#ocr-text');
     const info = box.querySelector('#ocr-info');
-    const actions = done.querySelector('.sheet-actions');
+    const actions = done.querySelector('.ocr-actions');
     if (failed || !res.text) {
       info.textContent = failed || 'No se encontró texto en la imagen. Funciona mejor con texto impreso, nítido y derecho (con letra manuscrita casi nunca anda).';
       ta.hidden = true; actions.hidden = true;
+      box.querySelector('.ocr-keep')?.setAttribute('hidden', '');
+      const row = done.querySelector('.ocr-next-row');
+      if (row) row.hidden = false;
       return;
     }
     ta.value = res.text;
@@ -1512,6 +1558,13 @@ function openOcrSheet(img) {
     info.textContent = `${plural(lines, 'renglón', 'renglones')} leídos${res.confidence < 60 ? ` · lectura dudosa (${res.confidence} %)` : ''}. Revisalo y corregilo acá antes de usarlo: puede tener errores.`;
     const insertBtn = box.querySelector('#ocr-insert');
     insertBtn.hidden = !editable();
+    const keep = box.querySelector('#ocr-keep');
+    if (keep) {
+      keep.closest('label').hidden = !editable();
+      const label = () => { insertBtn.textContent = keep.checked ? 'Insertar debajo de la foto' : 'Poner el texto en lugar de la foto'; };
+      keep.addEventListener('change', label);
+      label();
+    }
     const value = () => ta.value.replace(/\r/g, '').replace(/\s+$/, '');
     box.querySelector('#ocr-copy').addEventListener('click', async () => {
       const ok = await clipboardWrite(value());
@@ -1524,12 +1577,15 @@ function openOcrSheet(img) {
       const pos = imagePos(img, src);
       if (pos == null) { snackbar('La imagen ya no está en la nota'); return; }
       const node = editor.state.doc.nodeAt(pos);
-      closeOverlays();
-      editor.chain().insertContentAt(pos + node.nodeSize, textToParagraphs(t)).run();
+      const replace = keep && !keep.checked;
+      goNext();
+      const range = replace ? { from: pos, to: pos + node.nodeSize } : pos + node.nodeSize;
+      editor.chain().insertContentAt(range, textToParagraphs(t)).run();
       markDirty();
-      snackbar('Texto insertado debajo de la imagen', 'Deshacer', () => editor?.chain().focus().undo().run());
+      const msg = replace ? 'Texto puesto en lugar de la foto' : more ? `Texto insertado (imagen ${index + 1} de ${total})` : 'Texto insertado debajo de la imagen';
+      snackbar(msg, 'Deshacer', () => editor?.chain().focus().undo().run());
     });
-    box.querySelector('#ocr-new').addEventListener('click', () => {
+    box.querySelector('#ocr-new')?.addEventListener('click', () => {
       const t = value();
       if (!t) { snackbar('No hay texto para la nota'); return; }
       closeOverlays();
@@ -1542,6 +1598,89 @@ function openOcrSheet(img) {
       }, 300);
     });
   });
+}
+
+// Espera a que la nota esté abierta y tenga la imagen (al crearla, el contenido se carga un instante después).
+function whenImageInNote(noteId, src, ms = 8000) {
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    const tick = () => {
+      if (state.current?.id !== noteId) { resolve(false); return; }
+      if (editor && !editor.isDestroyed && imagePos(null, src) != null) { resolve(true); return; }
+      if (Date.now() - t0 > ms) { resolve(false); return; }
+      setTimeout(tick, 150);
+    };
+    tick();
+  });
+}
+
+// Lee, una por una, las imágenes (src guardados) de una nota; si la nota no está abierta, la abre.
+async function readNoteImages(noteId, srcs, { fromPhoto = false } = {}) {
+  if (!srcs.length) return;
+  if (!ocrSupported()) { snackbar('Este navegador no puede leer el texto de imágenes (le falta WebAssembly con SIMD)'); return; }
+  if (state.current?.id !== noteId) {
+    if (!state.notes.some((n) => n.id === noteId)) { snackbar('La nota ya no está'); return; }
+    await openNote(noteId);
+  }
+  if (!(await whenImageInNote(noteId, srcs[0]))) return;
+  const list = srcs.filter((s) => imagePos(null, s) != null);
+  if (!list.length) return;
+  openOcrSheet({ src: list[0], queue: list.length > 1 ? list : null, index: 0, fromPhoto });
+}
+
+// Nota nueva desde una foto (v0.5.3): sacar una foto con la cámara o elegir una imagen; se crea la nota con la foto
+// (achicada a 1280 px, como siempre) y enseguida se lee el texto de la foto original.
+function pickPhotoForNote(camera) {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'image/*';
+  if (camera) input.setAttribute('capture', 'environment'); // en la PC no hay cámara: abre el selector de archivos
+  input.addEventListener('change', () => { const f = input.files?.[0]; if (f) noteFromPhoto(f); });
+  input.click();
+}
+
+async function noteFromPhoto(file) {
+  if (!state.repo) return;
+  if (file.type && !file.type.startsWith('image/')) { snackbar('Ese archivo no es una imagen'); return; }
+  snackbar('Preparando la foto…');
+  const id = state.repo.newNoteId();
+  let src;
+  try {
+    const { url } = await compressImage(file);
+    src = await storeImage(id, url);
+  } catch {
+    snackbar('No se pudo cargar la imagen');
+    return;
+  }
+  rememberOriginal(src, file);
+  const f = state.filter;
+  const meta = f.kind === 'folder' ? { folders: [f.id] } : f.kind === 'label' ? { labels: [f.id] } : {};
+  const legacy = `<img src="${src}"><p></p>`;
+  state.repo.create({ title: '', preview: '', text: '', legacy }, id);
+  if (Object.keys(meta).length) state.repo.setMeta(id, meta);
+  hideSnack();
+  await openNote(id, { isNew: true, meta: { ...meta, legacy, seedTitle: '' } });
+  if (ocrSupported()) readNoteImages(id, [src], { fromPhoto: true });
+  else snackbar('Nota creada con la foto. Este navegador no puede leer su texto (le falta WebAssembly con SIMD)');
+}
+
+// Panel «Nota nueva desde una foto» (⋮ Menú y mantener apretado el botón +)
+function photoNoteOptions() {
+  return `<div class="picker-list">
+      <button class="picker-item ripple" data-photo="camera">${icon('textScan')}<span>Sacar una foto y leer el texto</span></button>
+      <button class="picker-item ripple" data-photo="pick">${icon('image')}<span>Elegir una imagen y leer el texto</span></button>
+    </div>`;
+}
+function bindPhotoOptions(body) {
+  body.querySelectorAll('[data-photo]').forEach((b) => b.addEventListener('click', () => {
+    closeOverlays();
+    pickPhotoForNote(b.dataset.photo === 'camera');
+  }));
+}
+function pickPhotoNote() {
+  openSheet(`<h2 class="sheet-title">Nota nueva desde una foto</h2>
+    <p class="sheet-text">Se crea una nota con la foto y se lee su texto (impreso: tickets, documentos, carteles, capturas). La foto no sale del dispositivo.</p>
+    ${photoNoteOptions()}`, bindPhotoOptions);
 }
 
 /* ---------- Tablas: selección de celdas sueltas, filas y columnas ---------- */
@@ -2127,6 +2266,7 @@ function bindEditorUi() {
     try {
       const { url, kb } = await compressImage(file);
       const src = await storeImage(state.current.id, url);
+      rememberOriginal(src, file); // para leer su texto con la foto original (v0.5.3)
       editor.chain().focus().setImage({ src }).createParagraphNear().run();
       let tip = '';
       if (!localStorage.getItem('notas-ocr-ayuda') && ocrSupported()) { localStorage.setItem('notas-ocr-ayuda', '1'); tip = '. Para leer su texto, mantenela apretada'; }
@@ -2248,7 +2388,8 @@ $('#btn-menu-list').addEventListener('click', (e) => {
   openMenu(e.currentTarget, [
     ...ctx,
     { label: 'Ordenar por…', onClick: showSortSheet },
-    { label: 'Nueva nota desde plantilla…', onClick: pickTemplate },
+    { label: 'Nueva nota desde plantilla…', onClick: () => pickTemplate() },
+    { label: 'Nota nueva desde una foto (leer el texto)…', onClick: pickPhotoNote },
     { label: 'Vista de la lista (compacta / estándar)…', onClick: showListSettings },
     { label: 'Exportar y Descargar todas las notas…', onClick: () => openExportSheet(state.notes.filter((n) => !n.trashed).map((n) => n.id)) },
     { label: 'Importar notas…', onClick: pickImportFiles },
@@ -4335,25 +4476,31 @@ async function useTemplate(id) {
   setTimeout(() => openNote(created[0].id, { meta: { ...meta, template: false } }), 300);
 }
 
-function pickTemplate() {
+// withPhoto (mantener apretado el botón +, v0.5.3): arriba, «Sacar una foto» y «Elegir una imagen» (leer el texto).
+function pickTemplate(withPhoto = false) {
   const templates = sortNotes(state.notes.filter((n) => n.template && !n.trashed));
-  if (!templates.length) {
+  if (!templates.length && !withPhoto) {
     snackbar('Todavía no hay plantillas', 'Ver plantillas', () => setFilter({ kind: 'templates' }));
     return;
   }
-  openSheet(`<h2 class="sheet-title">Nueva nota desde plantilla</h2>
-    <div class="picker-list">${templates.map((t) => `<button class="picker-item ripple" data-tpl="${esc(t.id)}">${icon('template')}<span>${esc(t.title || t.preview?.slice(0, 60) || 'Plantilla sin título')}</span></button>`).join('')}</div>
-    <div class="sheet-actions"><span class="spacer"></span><button class="text-btn ripple" id="tpl-manage">Administrar plantillas</button></div>`, (body) => {
+  const tpl = templates.length
+    ? `<div class="picker-list">${templates.map((t) => `<button class="picker-item ripple" data-tpl="${esc(t.id)}">${icon('template')}<span>${esc(t.title || t.preview?.slice(0, 60) || 'Plantilla sin título')}</span></button>`).join('')}</div>`
+    : '<p class="sheet-text">Todavía no hay plantillas.</p>';
+  openSheet(`${withPhoto ? `<h2 class="sheet-title">Nota nueva desde una foto</h2>${photoNoteOptions()}` : ''}
+    <h2 class="sheet-title">Nueva nota desde plantilla</h2>
+    ${tpl}
+    <div class="sheet-actions"><span class="spacer"></span><button class="text-btn ripple" id="tpl-manage">${templates.length ? 'Administrar plantillas' : 'Ver plantillas'}</button></div>`, (body) => {
     body.querySelectorAll('[data-tpl]').forEach((b) => b.addEventListener('click', () => { closeOverlays(); useTemplate(b.dataset.tpl); }));
     body.querySelector('#tpl-manage').addEventListener('click', () => setFilter({ kind: 'templates' }));
+    bindPhotoOptions(body);
   });
 }
 
-// Mantener presionado el botón + : nota desde plantilla
+// Mantener presionado el botón + : nota desde una foto o desde una plantilla
 (() => {
   let t; let long = false;
   const fab = $('#fab');
-  fab.addEventListener('pointerdown', () => { long = false; t = setTimeout(() => { long = true; haptic(); pickTemplate(); }, 500); });
+  fab.addEventListener('pointerdown', () => { long = false; t = setTimeout(() => { long = true; haptic(); pickTemplate(true); }, 500); });
   ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => fab.addEventListener(ev, () => clearTimeout(t)));
   fab.addEventListener('click', (e) => { if (long) { e.stopImmediatePropagation(); long = false; } }, true);
   fab.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -4779,6 +4926,7 @@ async function noteFromShare(data) {
   const subject = String(data.subject || '').trim();
   const parts = text ? text.split(/\r?\n/).map((l) => `<p>${linkify(l)}</p>`) : [];
   let skipped = 0;
+  const srcs = [];
   const newId = state.repo.newNoteId();
   for (const img of (data.images || []).slice(0, 20)) {
     try {
@@ -4786,14 +4934,21 @@ async function noteFromShare(data) {
       const src = await storeImage(newId, url);
       if (src.startsWith('data:') && parts.join('').length + src.length > 850000 && state.mode === 'cloud') { skipped++; continue; }
       parts.push(`<img src="${src}">`);
+      rememberOriginal(src, img); // la original, para leer su texto (v0.5.3)
+      srcs.push(src);
     } catch { skipped++; }
   }
   if (!parts.length) { snackbar('No llegó contenido para crear la nota'); return; }
   const legacy = parts.join('');
   const title = subject && subject !== text ? subject.slice(0, 200) : '';
   const id = state.repo.create({ title, preview: text.slice(0, 500), text: text.slice(0, 20000), legacy }, newId);
-  openNote(id, { isNew: true, meta: { legacy, seedTitle: title } });
-  snackbar(skipped ? `Nota creada. ${skipped} imagen${skipped > 1 ? 'es' : ''} no entraron (muy pesadas).` : 'Nota creada desde «Compartir»');
+  await openNote(id, { isNew: true, meta: { legacy, seedTitle: title } });
+  const msg = skipped ? `Nota creada. ${skipped} imagen${skipped > 1 ? 'es' : ''} no entraron (muy pesadas).` : 'Nota creada desde «Compartir»';
+  // Leer el texto de las imágenes que llegaron (v0.5.3), con las originales; también se puede después, manteniéndolas apretadas.
+  if (srcs.length && ocrSupported()) {
+    const n = srcs.length;
+    snackbar(msg, n > 1 ? `Leer el texto (${n})` : 'Leer el texto', () => readNoteImages(id, srcs));
+  } else snackbar(msg);
 }
 
 // Vista previa de los links de la nota (debajo del texto)

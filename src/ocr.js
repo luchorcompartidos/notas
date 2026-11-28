@@ -1,4 +1,5 @@
-// Leer el texto de una imagen (OCR) con Tesseract.js (v0.5.0). Todo pasa dentro del dispositivo: la imagen no sale.
+// Leer el texto de una imagen (OCR) con Tesseract.js (v0.5.0; desde la v0.5.3 también lee la foto original como archivo).
+// Todo pasa dentro del dispositivo: la imagen no sale.
 // Los archivos van incluidos en la app, en ./ocr/ (los copia vite.config.js al compilar):
 //   worker.min.js (de tesseract.js), tesseract-core-simd-lstm.wasm.js (núcleo WebAssembly con SIMD, solo LSTM)
 //   y spa/eng.traineddata.gz (datos 4.0.0_best_int, carpeta ocr-datos/ del repo).
@@ -66,15 +67,37 @@ export async function closeOcr() {
   if (p) { try { (await p).terminate(); } catch { /* nada */ } }
 }
 
-// Imagen (elemento <img> ya cargado o src data:) → PNG en escala de grises, entre MIN_SIDE y MAX_SIDE de lado mayor.
+// Una foto que llega como archivo (Blob/File, v0.5.3): createImageBitmap respeta el giro de la cámara (EXIF) y no
+// pasa por una data URL de varios MB. Si falla (formato raro), se prueba con un <img> desde una URL del archivo.
+async function fromBlob(blob) {
+  try {
+    const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+    return { img: bmp, w: bmp.width, h: bmp.height, done: () => bmp.close?.() };
+  } catch {
+    const url = URL.createObjectURL(blob);
+    const img = new window.Image();
+    img.src = url;
+    try { await img.decode(); } catch (e) { URL.revokeObjectURL(url); throw e; }
+    return { img, w: img.naturalWidth, h: img.naturalHeight, done: () => URL.revokeObjectURL(url) };
+  }
+}
+
+// Imagen (elemento <img>, src data:, o archivo Blob/File) → PNG en escala de grises, entre MIN_SIDE y MAX_SIDE de lado mayor.
 async function prepare(source) {
+  if (typeof Blob !== 'undefined' && source instanceof Blob) {
+    const s = await fromBlob(source);
+    try { return await draw(s.img, s.w, s.h); } finally { s.done(); }
+  }
   let img = source;
   if (typeof source === 'string') {
     img = new window.Image();
     img.src = source;
   }
   await img.decode();
-  const w = img.naturalWidth; const h = img.naturalHeight;
+  return draw(img, img.naturalWidth, img.naturalHeight);
+}
+
+function draw(img, w, h) {
   if (!w || !h) throw new Error('imagen vacía');
   const side = Math.max(w, h);
   const scale = side > MAX_SIDE ? MAX_SIDE / side : side < MIN_SIDE ? Math.min(2, MIN_SIDE / side) : 1;

@@ -815,3 +815,6 @@ body:has(#view-editor.active) .snackbar { bottom: calc(var(--toolbar-h) + 12px +
 .ocr-note { font-size: 12px; }
 .ocr-text { min-height: 160px; max-height: 42vh; font-size: 15px; line-height: 1.4; }
 .ocr .text-btn svg { width: 18px; height: 18px; margin-right: 4px; vertical-align: -3px; }
+.ocr-count { font-size: 14px; font-weight: 500; color: var(--on-surface-variant); margin-left: 6px; }
+.ocr-keep { margin: 10px 0 2px; }
+.picker-list + .sheet-title { margin-top: 18px; }
