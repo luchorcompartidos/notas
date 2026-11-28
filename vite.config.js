@@ -1,5 +1,5 @@
 import { defineConfig } from 'vite';
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 
 // La versión la calcula el workflow desde los tags (vX.Y.Z) y la pasa como VITE_APP_VERSION.
 const version = process.env.VITE_APP_VERSION || '0.0.0-dev';
@@ -16,7 +16,7 @@ function serviceWorker() {
         const size = item.code ? item.code.length : (item.source?.length || 0);
         if (size < 400000) files.add(`./${f}`);
       });
-      try { readdirSync('public').forEach((f) => files.add(`./${f}`)); } catch { /* sin carpeta public */ }
+      try { readdirSync('public').forEach((f) => { if (statSync(`public/${f}`).isFile()) files.add(`./${f}`); }); } catch { /* sin carpeta public */ }
       files.delete('./sw.js');
       const source = `/* Notas ${version}: archivos de la app para usarla sin conexión */
 const CACHE = 'notas-${version}';
@@ -48,6 +48,27 @@ self.addEventListener('fetch', (e) => {
   };
 }
 
+// Leer el texto de una imagen (OCR, v0.5.0): copia a dist/ocr/ los archivos de Tesseract.js (worker y núcleo
+// WebAssembly con SIMD) y los datos de español e inglés (carpeta ocr-datos/). Se bajan recién al usarlo.
+const OCR_FILES = [
+  ['node_modules/tesseract.js/dist/worker.min.js', 'worker.min.js'],
+  ['node_modules/tesseract.js-core/tesseract-core-simd-lstm.wasm.js', 'tesseract-core-simd-lstm.wasm.js'],
+  ['ocr-datos/spa.traineddata.gz', 'spa.traineddata.gz'],
+  ['ocr-datos/eng.traineddata.gz', 'eng.traineddata.gz'],
+];
+function ocrFiles() {
+  return {
+    name: 'ocr-files',
+    apply: 'build',
+    generateBundle() {
+      OCR_FILES.forEach(([from, to]) => {
+        if (!statSync(from).size) throw new Error(`OCR: ${from} vacío`);
+        this.emitFile({ type: 'asset', fileName: `ocr/${to}`, source: readFileSync(from) });
+      });
+    },
+  };
+}
+
 export default defineConfig({
   base: './', // rutas relativas: sirve igual en GitHub Pages (/notas/) y dentro del APK
   define: { __APP_VERSION__: JSON.stringify(version) },
@@ -56,6 +77,7 @@ export default defineConfig({
       name: 'app-version',
       transformIndexHtml: (html) => html.replaceAll('__APP_VERSION__', version),
     },
+    ocrFiles(),
     serviceWorker(),
   ],
   build: { outDir: 'dist', target: 'es2022', chunkSizeWarningLimit: 4000 },

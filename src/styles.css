@@ -806,3 +806,12 @@ body:has(#view-editor.active) .snackbar { bottom: calc(var(--toolbar-h) + 12px +
   body.editor-open .snackbar { bottom: calc(var(--toolbar-h) + 12px + env(safe-area-inset-bottom) + var(--kb)); }
   .card.with-drag .card-title, .card.with-drag .card-text:first-of-type { padding-right: 28px; }
 }
+
+/* ===== v0.5.0: leer el texto de una imagen (OCR) ===== */
+.ocr-bar { position: relative; height: 4px; border-radius: 2px; overflow: hidden; background: var(--surface-container-high); margin: 4px 0 12px; }
+.ocr-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 3%; background: var(--primary); border-radius: 2px; transition: width .25s; }
+.ocr-fill.indet { width: 35% !important; animation: ocr-indet 1.3s ease-in-out infinite; }
+@keyframes ocr-indet { 0% { left: -35%; } 100% { left: 100%; } }
+.ocr-note { font-size: 12px; }
+.ocr-text { min-height: 160px; max-height: 42vh; font-size: 15px; line-height: 1.4; }
+.ocr .text-btn svg { width: 18px; height: 18px; margin-right: 4px; vertical-align: -3px; }

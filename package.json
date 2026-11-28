@@ -39,6 +39,8 @@
     "jspdf": "^2.5.2",
     "mammoth": "^1.8.0",
     "pdfjs-dist": "^4.10.38",
+    "tesseract.js": "^7.0.0",
+    "tesseract.js-core": "^7.0.0",
     "y-indexeddb": "^9.0.0",
     "y-prosemirror": "^1.2.0",
     "y-protocols": "^1.0.6",

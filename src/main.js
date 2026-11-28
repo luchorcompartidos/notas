@@ -36,6 +36,7 @@ import {
   signInEmail, signUpEmail, sendVerification, resetPassword, refreshUser, setDisplayName, linkPassword, unlinkPassword,
   finishPasswordOnly, relinkGoogle, googleSessionBlocked, changePassword, passwordProblem, hasGoogle, hasPassword, passwordEmail, passwordVerified,
 } from './firebase.js';
+import { ocrSupported, readImageText, cancelOcr } from './ocr.js';
 import { checkAdmin, cachedAdmin, touchDirectory, watchControl, listUsers, applyAdmin, sessionStart, ms } from './admin.js';
 
 const $ = (s) => document.querySelector(s);
@@ -1338,7 +1339,7 @@ function mergeMenuItems(run) {
 
 function bindCellPress() {
   const host = $('#editor');
-  const canUse = (target) => editor && editor.isEditable && !$('#toolbar').hidden && target.closest?.('td, th');
+  const canUse = (target) => editor && editor.isEditable && !$('#toolbar').hidden && target.closest?.('td, th') && !target.closest('img');
   let timer = null; let sx = 0; let sy = 0; let fired = false;
   const cancel = () => { clearTimeout(timer); timer = null; };
   const open = (x, y, target) => {
@@ -1375,6 +1376,171 @@ function bindCellPress() {
     e.preventDefault();
     cancel();
     open(e.clientX, e.clientY, e.target);
+  });
+}
+
+/* ---------- Imágenes: leer el texto (OCR, v0.5.0) ---------- */
+// Mantener apretada una imagen de la nota (o clic derecho en la PC; Shift + clic derecho = menú del navegador)
+// abre su menú con «Leer el texto de la imagen…». También en notas de solo lectura (sin «Insertar»).
+let imgMenuAt = 0;
+function bindImagePress() {
+  const host = $('#editor');
+  const imgOf = (target) => (editor && !isSelecting() ? target.closest?.('.ProseMirror img') : null);
+  let timer = null; let sx = 0; let sy = 0; let fired = false;
+  const cancel = () => { clearTimeout(timer); timer = null; };
+  const open = (x, y, img) => {
+    if (Date.now() - imgMenuAt < 700) return; // ya se abrió (touch + contextmenu)
+    imgMenuAt = Date.now();
+    cellMenuAt = imgMenuAt; // que soltar el dedo no cierre el menú (mismo control que el de la celda)
+    openImageMenu(x, y, img);
+  };
+  host.addEventListener('touchstart', (e) => {
+    fired = false;
+    const img = e.touches.length === 1 ? imgOf(e.target) : null;
+    if (!img) { cancel(); return; }
+    const t = e.touches[0]; sx = t.clientX; sy = t.clientY;
+    cancel();
+    timer = setTimeout(() => { timer = null; fired = true; open(sx, sy, img); }, 520);
+  }, { passive: true });
+  host.addEventListener('touchmove', (e) => {
+    const t = e.touches[0];
+    if (t && (Math.abs(t.clientX - sx) > 10 || Math.abs(t.clientY - sy) > 10)) cancel();
+  }, { passive: true });
+  host.addEventListener('touchend', (e) => { cancel(); if (fired) { e.preventDefault(); fired = false; } });
+  host.addEventListener('touchcancel', cancel);
+  host.addEventListener('contextmenu', (e) => {
+    const img = e.shiftKey ? null : imgOf(e.target);
+    if (!img) return;
+    e.preventDefault();
+    cancel();
+    open(e.clientX, e.clientY, img);
+  });
+}
+
+function openImageMenu(x, y, img) {
+  haptic();
+  const ok = ocrSupported();
+  const loaded = img.complete && img.naturalWidth > 1 && !img.classList.contains('img-loading');
+  openMenu({ getBoundingClientRect: () => ({ left: x, right: x, top: y, bottom: y, width: 0, height: 0 }) }, [
+    {
+      label: `${icon('textScan')} ${ok ? (loaded ? 'Leer el texto de la imagen…' : 'Leer el texto (la imagen todavía se está cargando)') : 'Leer el texto: este navegador no puede (le falta WebAssembly con SIMD)'}`,
+      disabled: !ok || !loaded,
+      onClick: () => openOcrSheet(img),
+    },
+  ]);
+  $('#menu').classList.add('cell-menu');
+}
+
+// Posición (en el documento) del nodo imagen que se dibuja con ese <img>; si ya no está, la primera imagen con el mismo src.
+function imagePos(img, src) {
+  if (!editor) return null;
+  let found = null; let bySrc = null;
+  editor.state.doc.descendants((node, pos) => {
+    if (found != null) return false;
+    if (node.type.name !== 'image') return true;
+    if (editor.view.nodeDOM(pos) === img) found = pos;
+    else if (bySrc == null && node.attrs.src === src) bySrc = pos;
+    return false;
+  });
+  return found ?? bySrc;
+}
+
+const textToParagraphs = (text) => text.split('\n').map((l) => (l ? { type: 'paragraph', content: [{ type: 'text', text: l }] } : { type: 'paragraph' }));
+
+function openOcrSheet(img) {
+  if (!editor) return;
+  const noteId = state.current?.id;
+  const pos0 = imagePos(img, null);
+  const src = pos0 != null ? editor.state.doc.nodeAt(pos0)?.attrs.src : null;
+  const editable = () => editor && editor.isEditable && !$('#toolbar').hidden && state.current?.id === noteId;
+  openSheet(`<div class="ocr" id="ocr-box">
+    <h2 class="sheet-title">${icon('textScan')} Leer el texto de la imagen</h2>
+    <div class="ocr-run">
+      <p class="sheet-text" id="ocr-status">Preparando la imagen…</p>
+      <div class="ocr-bar"><div class="ocr-fill"></div></div>
+      <p class="sheet-text ocr-note">La imagen no sale del dispositivo. La primera vez tarda un poco más (en una tablet vieja, hasta medio minuto).</p>
+      <div class="sheet-actions"><span class="spacer"></span><button class="text-btn ripple" id="ocr-cancel">Cancelar</button></div>
+    </div>
+    <div class="ocr-done" hidden>
+      <p class="sheet-text" id="ocr-info"></p>
+      <textarea id="ocr-text" class="paste-box ocr-text" rows="8" spellcheck="false"></textarea>
+      <div class="sheet-actions sheet-actions-wrap">
+        <button class="text-btn ripple" id="ocr-copy">${icon('copy')}<span>Copiar</span></button>
+        <button class="text-btn ripple" id="ocr-new">${icon('add')}<span>Nota nueva</span></button>
+        <span class="spacer"></span>
+        <button class="filled-btn ripple" id="ocr-insert">Insertar debajo de la imagen</button>
+      </div>
+    </div>
+  </div>`, async (body) => {
+    const box = body.querySelector('#ocr-box');
+    const fill = box.querySelector('.ocr-fill');
+    const alive = () => box.isConnected && $('#sheet').classList.contains('open');
+    // Si se cierra el panel (atrás, tocar afuera u otro panel), se cancela la lectura.
+    const watch = setInterval(() => { if (!alive()) { clearInterval(watch); cancelOcr(); } }, 400);
+    box.querySelector('#ocr-cancel').addEventListener('click', () => { cancelOcr(); closeOverlays(); });
+    let res = null; let failed = '';
+    try {
+      res = await readImageText(img, {
+        onProgress: (text, p) => {
+          if (!alive()) return;
+          box.querySelector('#ocr-status').textContent = p == null ? text : `${text} ${Math.round(p * 100)} %`;
+          fill.classList.toggle('indet', p == null);
+          if (p != null) fill.style.width = `${Math.max(3, Math.round(p * 100))}%`;
+        },
+      });
+    } catch (e) {
+      console.warn('OCR', e);
+      failed = e?.name === 'SecurityError'
+        ? 'No se puede leer esta imagen: viene de otro sitio y el navegador no deja leerla.'
+        : `No se pudo leer el texto (${e?.message || e}). Probá de nuevo; si sigue fallando, avisá.`;
+    }
+    clearInterval(watch);
+    if (!alive() || (!res && !failed)) return; // cancelado o cerrado
+    box.querySelector('.ocr-run').hidden = true;
+    const done = box.querySelector('.ocr-done');
+    done.hidden = false;
+    const ta = box.querySelector('#ocr-text');
+    const info = box.querySelector('#ocr-info');
+    const actions = done.querySelector('.sheet-actions');
+    if (failed || !res.text) {
+      info.textContent = failed || 'No se encontró texto en la imagen. Funciona mejor con texto impreso, nítido y derecho (con letra manuscrita casi nunca anda).';
+      ta.hidden = true; actions.hidden = true;
+      return;
+    }
+    ta.value = res.text;
+    const lines = res.text.split('\n').filter((l) => l.trim()).length;
+    info.textContent = `${plural(lines, 'renglón', 'renglones')} leídos${res.confidence < 60 ? ` · lectura dudosa (${res.confidence} %)` : ''}. Revisalo y corregilo acá antes de usarlo: puede tener errores.`;
+    const insertBtn = box.querySelector('#ocr-insert');
+    insertBtn.hidden = !editable();
+    const value = () => ta.value.replace(/\r/g, '').replace(/\s+$/, '');
+    box.querySelector('#ocr-copy').addEventListener('click', async () => {
+      const ok = await clipboardWrite(value());
+      snackbar(ok ? 'Texto copiado' : 'No se pudo copiar al portapapeles');
+    });
+    insertBtn.addEventListener('click', () => {
+      const t = value();
+      if (!t) { snackbar('No hay texto para insertar'); return; }
+      if (!editable()) { snackbar('La nota ya no se puede editar'); return; }
+      const pos = imagePos(img, src);
+      if (pos == null) { snackbar('La imagen ya no está en la nota'); return; }
+      const node = editor.state.doc.nodeAt(pos);
+      closeOverlays();
+      editor.chain().insertContentAt(pos + node.nodeSize, textToParagraphs(t)).run();
+      markDirty();
+      snackbar('Texto insertado debajo de la imagen', 'Deshacer', () => editor?.chain().focus().undo().run());
+    });
+    box.querySelector('#ocr-new').addEventListener('click', () => {
+      const t = value();
+      if (!t) { snackbar('No hay texto para la nota'); return; }
+      closeOverlays();
+      goBack(); // cierra la nota actual
+      setTimeout(() => {
+        const legacy = t.split('\n').map((l) => `<p>${esc(l)}</p>`).join('');
+        const id = state.repo.create({ title: '', preview: t.slice(0, 500), text: t.slice(0, 20000), legacy });
+        openNote(id, { isNew: true, meta: { legacy, seedTitle: '' } });
+        snackbar('Nota nueva con el texto de la imagen');
+      }, 300);
+    });
   });
 }
 
@@ -1928,6 +2094,7 @@ function bindSelection() {
 function bindEditorUi() {
   bindTableBar();
   bindCellPress();
+  bindImagePress();
   bindSelection();
   // Tocar debajo de una tabla (o imagen) que está al final de la nota, o entre el título y una que está al principio:
   // renglón nuevo con el cursor y el teclado.
@@ -1961,7 +2128,9 @@ function bindEditorUi() {
       const { url, kb } = await compressImage(file);
       const src = await storeImage(state.current.id, url);
       editor.chain().focus().setImage({ src }).createParagraphNear().run();
-      snackbar(`Imagen agregada (${kb} KB)`);
+      let tip = '';
+      if (!localStorage.getItem('notas-ocr-ayuda') && ocrSupported()) { localStorage.setItem('notas-ocr-ayuda', '1'); tip = '. Para leer su texto, mantenela apretada'; }
+      snackbar(`Imagen agregada (${kb} KB)${tip}`);
     } catch {
       snackbar('No se pudo cargar la imagen');
     }
