@@ -1,7 +1,7 @@
 rules_version = '2';
 
 // Reglas de seguridad de Firestore para ANote (v0.4.0: administración de usuarios; desde 2026-11-28 incluye al
-// final el bloque de Planillas v0.0.10, que usa el mismo proyecto; v0.3.0: inicio con correo
+// final el bloque de Planillas (v0.0.12 desde ANote... v0.5.2), que usa el mismo proyecto; v0.3.0: inicio con correo
 // y contraseña propia; v0.1.0: notas compartidas, imágenes aparte, historial y pedidos de acceso).
 // Se pegan en Firebase → Firestore Database → Reglas → Publicar.
 service cloud.firestore {
@@ -190,36 +190,90 @@ service cloud.firestore {
     }
 
     // ===== Planillas (repo luchorcompartidos/planillas, mismo proyecto Firebase) =====
-    // Copia del bloque de firestore-planillas.rules (Planillas v0.0.10), para que este archivo sea igual al de la
-    // consola: si se pegan estas reglas completas, Planillas no se pierde. Si Planillas cambia su bloque,
-    // actualizarlo también acá.
-    // Planillas (v0.0.10): planillas guardadas en la nube. Por ahora cada una tiene un solo miembro, su dueño
-    // (compartir llega en la Etapa 2b-2). El contenido va en partes: sheets/{id}/parts/{n}.
+    // Copia del bloque de firestore-planillas.rules (Planillas v0.0.12, el vigente también en la v0.0.14), para que
+    // este archivo sea igual al de la consola: si se pegan estas reglas completas, Planillas no se pierde. Si Planillas
+    // cambia su bloque, actualizarlo también acá (junto con una Release de ANote...).
+    // Planillas (v0.0.12): planillas guardadas en la nube y compartidas. Cada una tiene su dueño (owner), sus
+    // miembros (memberIds), el permiso de cada uno (roles: 'edit' o 'view') y nombre/correo (members).
+    // El contenido va en partes: sheets/{id}/parts/{n}. Invitaciones: sheetInvites/{idDeLaPlanilla}_{correo}.
+    // Pedidos de acceso desde el link: sheetRequests/{idDeLaPlanilla}_{uid}.
     function sheetPath(sheetId) {
       return /databases/$(database)/documents/sheets/$(sheetId);
     }
-    function sheetOwnerIsMe(sheetId) {
-      // Antes del cambio (editar o borrar) o después (al crearla, en la misma transacción)
-      return (exists(sheetPath(sheetId)) && get(sheetPath(sheetId)).data.owner == request.auth.uid)
+    // Dueño, o miembro con «Puede editar»
+    function sheetCanEdit(data) {
+      return signedIn() && (data.owner == request.auth.uid
+        || (request.auth.uid in data.memberIds && data.get('roles', {}).get(request.auth.uid, 'view') == 'edit'));
+    }
+    // Para las partes: puede editar antes del cambio, o es el dueño después (al crearla, en la misma transacción)
+    function sheetEditableNow(sheetId) {
+      return (exists(sheetPath(sheetId)) && sheetCanEdit(get(sheetPath(sheetId)).data))
         || (existsAfter(sheetPath(sheetId)) && getAfter(sheetPath(sheetId)).data.owner == request.auth.uid);
     }
+    function sheetInviteFor(sheetId) {
+      return /databases/$(database)/documents/sheetInvites/$(sheetId + '_' + myEmail());
+    }
     match /sheets/{sheetId} {
-      allow read: if signedIn() && request.auth.uid in resource.data.memberIds;
+      // resource == null: la planilla todavía no existe (al subirla por primera vez, la transacción la lee antes;
+      // sin esto Firebase rechaza esa lectura y no se puede crear)
+      allow read: if signedIn() && (resource == null || request.auth.uid in resource.data.memberIds);
       allow create: if signedIn()
         && request.resource.data.owner == request.auth.uid
         && request.resource.data.memberIds == [request.auth.uid]
         && request.resource.data.ver is int;
-      allow update: if signedIn()
-        && resource.data.owner == request.auth.uid
-        && request.resource.data.owner == resource.data.owner
-        && request.resource.data.memberIds == resource.data.memberIds
-        && request.resource.data.ver is int;
+      allow update: if signedIn() && request.resource.data.ver is int && (
+        // El dueño: todo menos cambiar de dueño o sacarse a sí mismo
+        (resource.data.owner == request.auth.uid
+          && request.resource.data.owner == resource.data.owner
+          && request.auth.uid in request.resource.data.memberIds)
+        // Quien puede editar: el contenido, no los miembros ni los permisos
+        || (sheetCanEdit(resource.data) && !changed().hasAny(['owner', 'memberIds', 'roles', 'members']))
+        // Un miembro (no el dueño) que sale de la planilla
+        || (request.auth.uid in resource.data.memberIds
+          && resource.data.owner != request.auth.uid
+          && changed().hasOnly(['memberIds', 'roles', 'members'])
+          && request.resource.data.memberIds == resource.data.memberIds.removeAll([request.auth.uid]))
+        // Quien acepta una invitación (con el correo verificado): se agrega a sí mismo, con el permiso de la invitación
+        || (emailOk()
+          && !(request.auth.uid in resource.data.memberIds)
+          && exists(sheetInviteFor(sheetId))
+          && changed().hasOnly(['memberIds', 'roles', 'members'])
+          && request.resource.data.memberIds == resource.data.memberIds.concat([request.auth.uid])
+          && request.resource.data.roles.diff(resource.data.get('roles', {})).affectedKeys().hasOnly([request.auth.uid])
+          && request.resource.data.roles[request.auth.uid] == get(sheetInviteFor(sheetId)).data.role
+          && request.resource.data.get('members', {}).diff(resource.data.get('members', {})).affectedKeys().hasOnly([request.auth.uid]))
+      );
       allow delete: if signedIn() && resource.data.owner == request.auth.uid;
 
       match /parts/{partId} {
         allow read: if signedIn() && request.auth.uid in get(sheetPath(sheetId)).data.memberIds;
-        allow write: if signedIn() && sheetOwnerIsMe(sheetId);
+        allow write: if sheetEditableNow(sheetId);
       }
+    }
+    // Invitaciones de Planillas: las crea el dueño; las ve y las borra quien invitó o la persona invitada (con el
+    // correo verificado: sin eso, alguien podría registrarse con un correo ajeno y ver lo que le compartieron a otro).
+    match /sheetInvites/{inviteId} {
+      allow read: if signedIn() && ((emailOk() && resource.data.email == myEmail()) || resource.data.from == request.auth.uid);
+      allow create, update: if signedIn()
+        && request.resource.data.from == request.auth.uid
+        && get(sheetPath(request.resource.data.sheetId)).data.owner == request.auth.uid
+        && inviteId == request.resource.data.sheetId + '_' + request.resource.data.email
+        && request.resource.data.email == request.resource.data.email.lower()
+        && request.resource.data.role in ['edit', 'view'];
+      allow delete: if signedIn() && ((emailOk() && resource.data.email == myEmail()) || resource.data.from == request.auth.uid);
+    }
+    // Pedidos de acceso de Planillas (desde el link): los crea quien pide (con su correo verificado: el dueño decide por
+    // el correo), con el dueño verdadero de la planilla; los ven y los borran quien pidió y el dueño. Aprobar = el dueño
+    // agrega a la persona a memberIds (lo permite la regla de update de sheets) y borra el pedido.
+    match /sheetRequests/{reqId} {
+      allow create, update: if signedIn() && emailOk()
+        && request.resource.data.uid == request.auth.uid
+        && reqId == request.resource.data.sheetId + '_' + request.auth.uid
+        && request.resource.data.email == myEmail()
+        && request.resource.data.keys().hasOnly(['sheetId', 'owner', 'uid', 'name', 'email', 'created'])
+        && exists(sheetPath(request.resource.data.sheetId))
+        && get(sheetPath(request.resource.data.sheetId)).data.owner == request.resource.data.owner;
+      allow read, delete: if signedIn() && (resource.data.uid == request.auth.uid || resource.data.owner == request.auth.uid);
     }
   }
 }
