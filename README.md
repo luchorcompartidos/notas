@@ -50,6 +50,8 @@ dispositivos y **fusión de cambios** (Yjs + Firestore).
 | — | v0.4.2 | Reglas de Firebase: `firestore.rules` incluye también el bloque de **Planillas** (usa el mismo proyecto), así el archivo es igual al de la consola y se puede pegar completo. Sin cambios en la app |
 | — | v0.5.0 | **Leer el texto de una imagen (OCR)**: mantener apretada una imagen de la nota (o clic derecho en la PC) → «Leer el texto de la imagen…». Lee español e inglés dentro del dispositivo (la imagen no sale), con barra de progreso y «Cancelar»; el texto se puede corregir y después «Insertar debajo de la imagen», «Copiar» o crear una «Nota nueva». Anda mejor con texto impreso y nítido |
 | — | v0.5.1 | Leer el texto de una imagen: arreglo para el APK (los datos de idioma van descomprimidos) |
+| — | v0.5.2 | Reglas de Firebase: `firestore.rules` con el bloque de **Planillas** v0.0.12. Sin cambios en la app |
+| — | v0.5.3 | **Nota nueva desde una foto** (⋮ Menú o mantener apretado +): sacar una foto o elegir una imagen; se crea la nota con la foto y se lee su texto con la foto original (mejor lectura), con la opción de dejar la foto o poner el texto en su lugar. Al compartir imágenes con ANote («Compartir con…»), «Leer el texto» las lee una por una. Mientras la app está abierta, las imágenes recién agregadas o compartidas se leen con la original |
 
 Desde la v0.0.3, la app Android inicia sesión con Google (nativo) y sincroniza igual que la web. Desde la v0.3.0 también se puede entrar con correo y contraseña propia de ANote (en la web y en el APK, sin plugin nativo).
 
@@ -81,9 +83,11 @@ También se puede lanzar a mano: *Actions → CI → Run workflow* y elegir el t
 ## Notas técnicas
 
 - `android-extra/`: ícono, splash, widget, accesos directos y el plugin nativo `IntentBridge` ("Compartir con…"); `patch-android.py` los aplica al proyecto que genera Capacitor en cada compilación.
-- Leer el texto de las imágenes: Tesseract.js (WebAssembly) dentro del dispositivo, con los datos de español e inglés incluidos en la app (`ocr-datos/`, copiados a `ocr/` al compilar).
+- Leer el texto de las imágenes (y de una foto nueva, desde la v0.5.3, con la cámara de Android a través de Capacitor, sin permiso de cámara): Tesseract.js (WebAssembly) dentro del dispositivo, con los datos de español e inglés incluidos en la app (`ocr-datos/`, copiados a `ocr/` al compilar).
 - Vista previa de links: en el APK se descarga la página desde el teléfono; en la web se usa el servicio gratuito microlink.io (se puede desactivar desde el menú ⋮).
 
 - El APK se firma con la clave fija guardada en los Secrets del repo (`ANDROID_KEYSTORE_BASE64`,
   `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`). Su SHA-1 está registrada en Firebase.
 - `config/google-services.json` configura Firebase en Android (inicio de sesión nativo con Google).
+
+- Para retomar el desarrollo: `DESARROLLO.md` (resumen) y `DESARROLLO-TECNICO.md` (detalle).
