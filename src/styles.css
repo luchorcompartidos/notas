@@ -818,3 +818,21 @@ body:has(#view-editor.active) .snackbar { bottom: calc(var(--toolbar-h) + 12px +
 .ocr-count { font-size: 14px; font-weight: 500; color: var(--on-surface-variant); margin-left: 6px; }
 .ocr-keep { margin: 10px 0 2px; }
 .picker-list + .sheet-title { margin-top: 18px; }
+
+/* ---------- Visor de imágenes (v0.5.4): encima de menús y paneles, debajo del aviso (snackbar) ---------- */
+.img-viewer {
+  position: fixed; inset: 0; z-index: 35; background: #000; overflow: hidden;
+  touch-action: none; user-select: none; -webkit-user-select: none; animation: iv-in .15s ease-out;
+}
+@keyframes iv-in { from { opacity: 0; } to { opacity: 1; } }
+.img-viewer .iv-img {
+  position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; will-change: transform;
+  -webkit-user-drag: none; pointer-events: none;
+}
+.img-viewer .iv-bar {
+  position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 4px;
+  padding: calc(4px + env(safe-area-inset-top)) 4px 4px; background: linear-gradient(rgba(0,0,0,.6), rgba(0,0,0,0));
+}
+.img-viewer .iv-bar .spacer { flex: 1; }
+.img-viewer .icon-btn { color: #fff; }
+.img-viewer .icon-btn svg { fill: currentColor; }

@@ -52,6 +52,7 @@ dispositivos y **fusión de cambios** (Yjs + Firestore).
 | — | v0.5.1 | Leer el texto de una imagen: arreglo para el APK (los datos de idioma van descomprimidos) |
 | — | v0.5.2 | Reglas de Firebase: `firestore.rules` con el bloque de **Planillas** v0.0.12. Sin cambios en la app |
 | — | v0.5.3 | **Nota nueva desde una foto** (⋮ Menú o mantener apretado +): sacar una foto o elegir una imagen; se crea la nota con la foto y se lee su texto con la foto original (mejor lectura), con la opción de dejar la foto o poner el texto en su lugar. Al compartir imágenes con ANote («Compartir con…»), «Leer el texto» las lee una por una. Mientras la app está abierta, las imágenes recién agregadas o compartidas se leen con la original |
+| — | v0.5.4 | **Imágenes: ver en grande, copiar, guardar y enviar**: mantener apretada una imagen de la nota (o clic derecho en la PC) → «Ver en grande» (pellizcar o rueda para acercar, arrastrar, doble toque), «Copiar imagen» (pegarla en otra nota o en otra app), «Guardar en la galería» (APK: Imágenes › ANote) o «Descargar imagen» (web) y «Enviar imagen…». Pegar una imagen en una nota la agrega |
 
 Desde la v0.0.3, la app Android inicia sesión con Google (nativo) y sincroniza igual que la web. Desde la v0.3.0 también se puede entrar con correo y contraseña propia de ANote (en la web y en el APK, sin plugin nativo).
 
@@ -83,6 +84,7 @@ También se puede lanzar a mano: *Actions → CI → Run workflow* y elegir el t
 ## Notas técnicas
 
 - `android-extra/`: ícono, splash, widget, accesos directos y el plugin nativo `IntentBridge` ("Compartir con…"); `patch-android.py` los aplica al proyecto que genera Capacitor en cada compilación.
+- Imágenes (v0.5.4): «Copiar imagen» en el APK usa el plugin propio `Portapapeles` (archivo en la caché + `content://` del FileProvider de Capacitor); «Guardar en la galería» usa MediaStore en Android 10+ y, en Android 5 a 9, `Pictures/ANote` con el permiso `WRITE_EXTERNAL_STORAGE` (`maxSdkVersion` 28). En la web: `navigator.clipboard.write` con PNG y descarga.
 - Leer el texto de las imágenes (y de una foto nueva, desde la v0.5.3, con la cámara de Android a través de Capacitor, sin permiso de cámara): Tesseract.js (WebAssembly) dentro del dispositivo, con los datos de español e inglés incluidos en la app (`ocr-datos/`, copiados a `ocr/` al compilar).
 - Vista previa de links: en el APK se descarga la página desde el teléfono; en la web se usa el servicio gratuito microlink.io (se puede desactivar desde el menú ⋮).
 

@@ -114,7 +114,22 @@ cierre = '''
 if 'CierreActivity' not in m:
     m = m.replace('</application>', cierre + '    </application>', 1)
 
+# Guardar imágenes en la galería (v0.5.4): en Android 5 a 9 hace falta el permiso de almacenamiento;
+# desde Android 10 se usa MediaStore sin permisos (por eso maxSdkVersion 28).
+if 'WRITE_EXTERNAL_STORAGE' not in m:
+    m = m.replace('<application', '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />\n\n    <application', 1)
+assert 'WRITE_EXTERNAL_STORAGE' in m, 'No se pudo agregar el permiso de almacenamiento al manifest'
+assert 'FileProvider' in m, 'El manifest ya no trae el FileProvider de Capacitor (lo usa copiar imágenes)'
+
 open(m_path, 'w', encoding='utf-8').write(m)
+
+# Copiar imágenes (v0.5.4): el content:// sale del FileProvider de Capacitor; tiene que incluir la caché.
+fp_path = f'{APP}/res/xml/file_paths.xml'
+fp = open(fp_path, encoding='utf-8').read() if os.path.exists(fp_path) else '<?xml version="1.0" encoding="utf-8"?>\n<paths xmlns:android="http://schemas.android.com/apk/res/android">\n</paths>\n'
+if '<cache-path' not in fp:
+    fp = fp.replace('</paths>', '    <cache-path name="anote_cache" path="." />\n</paths>', 1)
+    open(fp_path, 'w', encoding='utf-8').write(fp)
+assert '<cache-path' in fp, 'No se pudo agregar la caché al FileProvider'
 
 # 3b. Android 5.0 (API 21): @capacitor/status-bar 7 llama a View.getRootWindowInsets() (API 23) sin control
 # al arrancar y la app se cerraba con NoSuchMethodError (v0.2.5, Bangho). Se protege con SDK_INT y en

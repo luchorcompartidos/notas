@@ -140,6 +140,43 @@ export async function clipboardRead() {
   try { return await navigator.clipboard.readText(); } catch { return null; }
 }
 
+/* ---------- Imágenes de las notas: copiar y guardar (v0.5.4) ---------- */
+const blobBase64 = (blob) => new Promise((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve(String(r.result).split(',')[1]);
+  r.onerror = () => reject(r.error);
+  r.readAsDataURL(blob);
+});
+
+// Copia una imagen al portapapeles del sistema. blob: Blob o Promise<Blob> (en la web tiene que ser PNG:
+// es lo único que aceptan todos los navegadores). En el APK la escribe en la caché y copia su content:// (FileProvider).
+// Devuelve true si se pudo.
+export async function clipboardWriteImage(blob, name = 'imagen.png') {
+  if (isNative) {
+    try {
+      const b = await blob;
+      await Portapapeles.escribirImagen({ datos: await blobBase64(b), mime: b.type || 'image/png', nombre: name });
+      return true;
+    } catch { return false; }
+  }
+  if (!navigator.clipboard?.write || typeof window.ClipboardItem === 'undefined') return false;
+  // La promesa va directo al ClipboardItem: Safari exige llamar a write() dentro del toque, sin esperar antes.
+  try { await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': Promise.resolve(blob) })]); return true; } catch { /* navegador más viejo */ }
+  try { const b = await blob; await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': b })]); return true; } catch { return false; }
+}
+
+// Guarda una imagen en la galería del dispositivo (Imágenes/ANote). Solo en el APK: en Android 5 a 9 pide el permiso
+// de almacenamiento (en el 5 viene dado al instalar). Devuelve { ok, sinPermiso, error }.
+export async function saveImageToGallery(blob, name) {
+  if (!isNative) return { ok: false, error: 'web' };
+  try {
+    await Portapapeles.guardarImagen({ datos: await blobBase64(blob), mime: blob.type || 'image/jpeg', nombre: name });
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, sinPermiso: e?.code === 'SIN_PERMISO', error: e?.message || String(e) };
+  }
+}
+
 // Cierra el teclado (al empezar a seleccionar celdas).
 export function hideKeyboard() {
   if (isNative) safe(Keyboard.hide());

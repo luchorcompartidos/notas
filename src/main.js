@@ -26,7 +26,7 @@ import {
   REPEATS, SNOOZE_MIN, nextOccurrence, formatWhen, initNativeReminders, ensureNativePermissions,
   syncNative, syncWeb, askWebNotifications, showWebNotification,
 } from './reminders.js';
-import { initNative, setStatusBar, haptic, minimizeApp, isNative, listenIntents, clipboardWrite, clipboardRead, hideKeyboard } from './native.js';
+import { initNative, setStatusBar, haptic, minimizeApp, isNative, listenIntents, clipboardWrite, clipboardRead, hideKeyboard, clipboardWriteImage, saveImageToGallery } from './native.js';
 import { APP_VERSION, CHANGELOG_URL, getLatestRelease, isNewer, formatDate } from './version.js';
 import { applyTextDiff, pendingList, flushNote, lastVerified } from './sync.js';
 import { CloudRepo, LocalRepo, orgId } from './repo.js';
@@ -176,7 +176,7 @@ function openSheet(html, onReady) {
 }
 
 function closeOverlays() {
-  let closed = false;
+  let closed = closeImageViewer(); // visor de imágenes (v0.5.4)
   const menu = $('#menu');
   if (!menu.hidden) { menu.classList.remove('open'); menu.hidden = true; closed = true; }
   if ($('#sheet').classList.contains('open')) {
@@ -1408,6 +1408,25 @@ function bindImagePress() {
   }, { passive: true });
   host.addEventListener('touchend', (e) => { cancel(); if (fired) { e.preventDefault(); fired = false; } });
   host.addEventListener('touchcancel', cancel);
+  // Pegar una imagen (copiada en ANote, en otra app o en una página) la agrega a la nota (v0.5.4).
+  // En captura, antes que el editor: si además trae texto, lo resuelve el editor como siempre.
+  host.addEventListener('paste', (e) => {
+    if (!editor || !editor.isEditable || isSelecting() || $('#toolbar').hidden) return;
+    const dt = e.clipboardData;
+    if (!dt) return;
+    let file = [...(dt.files || [])].find((f) => /^image\//.test(f.type)) || null;
+    if (!file) {
+      for (const it of dt.items || []) if (it.kind === 'file' && /^image\//.test(it.type)) { file = it.getAsFile(); if (file) break; }
+    }
+    // En el APK, lo copiado con «Copiar imagen» es un content:// de ANote: si la WebView no trae la imagen, se usa la copiada.
+    const text = (dt.getData('text/plain') || '').trim();
+    const ours = /^content:\/\/\S*fileprovider\/\S*portapapeles\//.test(text);
+    if (!file && ours && lastCopiedImage) file = new File([lastCopiedImage], 'imagen.jpg', { type: lastCopiedImage.type });
+    if (!file || (text && !ours)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    insertImageFile(file, { pasted: true });
+  }, true);
   host.addEventListener('contextmenu', (e) => {
     const img = e.shiftKey ? null : imgOf(e.target);
     if (!img) return;
@@ -1435,8 +1454,15 @@ function openImageMenu(x, y, img) {
   const ok = ocrSupported();
   const pos = imagePos(img, null);
   const hasOriginal = !!originalOf(pos != null ? editor?.state.doc.nodeAt(pos)?.attrs.src : null);
-  const loaded = hasOriginal || (img.complete && img.naturalWidth > 1 && !img.classList.contains('img-loading'));
+  const missing = img.classList.contains('img-missing');
+  const loaded = hasOriginal || (img.complete && img.naturalWidth > 1 && !img.classList.contains('img-loading') && !missing);
+  const wait = loaded ? '' : (missing ? ' (no se pudo cargar)' : ' (se está cargando)');
   openMenu({ getBoundingClientRect: () => ({ left: x, right: x, top: y, bottom: y, width: 0, height: 0 }) }, [
+    { label: `${icon('zoomIn')} Ver en grande${wait}`, disabled: !loaded, onClick: () => openImageViewer(img) },
+    { label: `${icon('copy')} Copiar imagen${wait}`, disabled: !loaded, onClick: () => imageAction('copy', img) },
+    { label: `${icon('download')} ${isNative ? 'Guardar en la galería' : 'Descargar imagen'}${wait}`, disabled: !loaded, onClick: () => imageAction('save', img) },
+    { label: `${icon('share')} Enviar imagen…${wait}`, disabled: !loaded, onClick: () => imageAction('send', img) },
+    { divider: true },
     {
       label: `${icon('textScan')} ${ok ? (loaded ? 'Leer el texto de la imagen…' : 'Leer el texto (la imagen todavía se está cargando)') : 'Leer el texto: este navegador no puede (le falta WebAssembly con SIMD)'}`,
       disabled: !ok || !loaded,
@@ -1444,6 +1470,200 @@ function openImageMenu(x, y, img) {
     },
   ]);
   $('#menu').classList.add('cell-menu');
+}
+
+/* ---------- Imágenes: ver en grande, copiar, guardar y enviar (v0.5.4) ---------- */
+// Se usa la foto original si está en memoria (agregada o compartida con la app abierta); si no, la guardada (1280 px).
+function imageSourceOf(img) {
+  const pos = imagePos(img, null);
+  const src = pos != null ? editor?.state.doc.nodeAt(pos)?.attrs.src : null;
+  const original = originalOf(src);
+  const shown = img && img.naturalWidth > 1 && !img.classList.contains('img-loading') ? img.src : null;
+  return original || shown || null;
+}
+
+// Dibuja la imagen en un canvas y la devuelve como Blob del tipo pedido (máx. lado mayor = max px).
+async function imageToBlob(source, type = 'image/png', max = 4096, quality = 0.92) {
+  const url = typeof source === 'string' ? source : URL.createObjectURL(source);
+  try {
+    const im = new window.Image();
+    im.src = url;
+    await im.decode();
+    const scale = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(im.naturalWidth * scale));
+    c.height = Math.max(1, Math.round(im.naturalHeight * scale));
+    const ctx = c.getContext('2d');
+    if (type === 'image/jpeg') { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); }
+    ctx.drawImage(im, 0, 0, c.width, c.height);
+    const blob = await new Promise((res) => c.toBlob(res, type, quality));
+    if (!blob) throw new Error('canvas');
+    return blob;
+  } finally {
+    if (typeof source !== 'string') URL.revokeObjectURL(url);
+  }
+}
+
+const dataUrlToBlob = (url) => {
+  const [head, b64] = url.split(',');
+  const type = (head.match(/^data:([^;]+)/) || [])[1] || 'application/octet-stream';
+  return new Blob([Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0))], { type });
+};
+
+// La imagen como archivo para guardar o enviar: JPEG o PNG tal cual (la original del celular conserva su calidad
+// y su orientación); WebP (como se guardan en ANote) u otros formatos se pasan a JPEG, que abre cualquier programa.
+async function imageFileBlob(source) {
+  const blob = typeof source === 'string' ? (source.startsWith('data:') ? dataUrlToBlob(source) : null) : source;
+  if (blob && (blob.type === 'image/jpeg' || blob.type === 'image/png')) return blob;
+  return imageToBlob(source, 'image/jpeg', 4096, 0.92);
+}
+
+function imageFileName(type) {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  const stamp = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  const title = safeName(state.current?.title || '').replace(/\s+/g, ' ').slice(0, 40).trim();
+  const base = `ANote${title && title !== 'nota' ? ` - ${title}` : ''} - ${stamp}`;
+  return `${base}.${type === 'image/png' ? 'png' : 'jpg'}`;
+}
+
+async function imageAction(kind, img) {
+  const source = imageSourceOf(img);
+  if (!source) { snackbar('La imagen todavía no está cargada'); return; }
+  if (kind === 'copy') {
+    // En la web tiene que ser PNG; en el APK, JPEG (pesa menos). Se achica a 2400 px como mucho.
+    const type = isNative ? 'image/jpeg' : 'image/png';
+    const blob = imageToBlob(source, type, 2400, 0.92);
+    blob.then((b) => { lastCopiedImage = b; }, () => {});
+    const ok = await clipboardWriteImage(blob, isNative ? 'imagen-anote.jpg' : 'imagen-anote.png');
+    snackbar(ok ? 'Imagen copiada: pegala en otra nota o en otra app' : 'Este navegador no deja copiar imágenes. Probá con «Descargar imagen» o «Enviar imagen…»');
+    return;
+  }
+  let blob;
+  try { blob = await imageFileBlob(source); } catch { snackbar('No se pudo preparar la imagen'); return; }
+  const name = imageFileName(blob.type);
+  if (kind === 'save') {
+    if (!isNative) { await deliverFile(name, blob); snackbar('Imagen descargada'); return; }
+    const r = await saveImageToGallery(blob, name);
+    if (r.ok) { snackbar('Imagen guardada en la galería (Imágenes › ANote)'); return; }
+    snackbar(r.sinPermiso ? 'Sin permiso para guardar en la galería: elegí dónde guardarla' : 'No se pudo guardar en la galería: elegí dónde guardarla');
+    try { await deliverFile(name, blob); } catch { /* cancelado */ }
+    return;
+  }
+  try {
+    const r = await shareFile(name, blob);
+    if (r === 'downloaded') snackbar('Este navegador no puede enviar archivos: la imagen se descargó');
+  } catch { /* cancelado */ }
+}
+
+// Visor a pantalla completa: pellizcar o rueda del mouse para acercar, arrastrar para mover, doble toque o
+// doble clic para acercar/alejar. Atrás, Esc o la X lo cierran. Arriba: Copiar, Guardar y Enviar.
+var lastCopiedImage = null; // eslint-disable-line no-var -- última imagen copiada (para pegarla en ANote si la WebView no la trae)
+var viewer = null; // eslint-disable-line no-var -- var: closeOverlays (más arriba) puede llamarse antes de llegar acá
+function closeImageViewer() {
+  if (!viewer) return false;
+  if (viewer.objUrl) URL.revokeObjectURL(viewer.objUrl);
+  viewer.el.remove();
+  document.removeEventListener('keydown', viewer.onKey, true);
+  window.removeEventListener('resize', viewer.onResize);
+  viewer = null;
+  return true;
+}
+
+function openImageViewer(img) {
+  const source = imageSourceOf(img);
+  if (!source) { snackbar('La imagen todavía no está cargada'); return; }
+  closeImageViewer();
+  const el = document.createElement('div');
+  el.className = 'img-viewer';
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-label', 'Imagen');
+  el.innerHTML = `<img class="iv-img" alt="" draggable="false">
+    <div class="iv-bar">
+      <button class="icon-btn ripple iv-close" title="Cerrar" aria-label="Cerrar">${icon('close')}</button>
+      <span class="spacer"></span>
+      <button class="icon-btn ripple" data-act="copy" title="Copiar imagen" aria-label="Copiar imagen">${icon('copy')}</button>
+      <button class="icon-btn ripple" data-act="save" title="${isNative ? 'Guardar en la galería' : 'Descargar imagen'}" aria-label="Guardar">${icon('download')}</button>
+      <button class="icon-btn ripple" data-act="send" title="Enviar imagen…" aria-label="Enviar imagen">${icon('share')}</button>
+    </div>`;
+  document.body.appendChild(el);
+  const pic = el.querySelector('.iv-img');
+  const objUrl = typeof source === 'string' ? null : URL.createObjectURL(source);
+  pic.src = objUrl || source;
+  const v = { el, objUrl, s: 1, x: 0, y: 0, bw: 0, bh: 0, onKey: null, onResize: null };
+  viewer = v;
+  const vw = () => el.clientWidth; const vh = () => el.clientHeight;
+  const apply = () => { pic.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.s})`; };
+  const clamp = () => {
+    const w = v.bw * v.s; const h = v.bh * v.s;
+    v.x = w <= vw() ? (vw() - w) / 2 : Math.min(0, Math.max(vw() - w, v.x));
+    v.y = h <= vh() ? (vh() - h) / 2 : Math.min(0, Math.max(vh() - h, v.y));
+  };
+  const fit = () => {
+    const nw = pic.naturalWidth || 1; const nh = pic.naturalHeight || 1;
+    const k = Math.min(vw() / nw, vh() / nh);
+    v.bw = nw * k; v.bh = nh * k; v.s = 1;
+    pic.style.width = `${v.bw}px`; pic.style.height = `${v.bh}px`;
+    clamp(); apply();
+  };
+  const zoomAt = (px, py, s2) => {
+    const s = Math.min(8, Math.max(1, s2));
+    v.x = px - (px - v.x) * (s / v.s);
+    v.y = py - (py - v.y) * (s / v.s);
+    v.s = s; clamp(); apply();
+  };
+  const close = () => closeImageViewer();
+  if (pic.complete && pic.naturalWidth) fit(); else pic.addEventListener('load', fit, { once: true });
+  v.onResize = () => fit();
+  window.addEventListener('resize', v.onResize);
+  v.onKey = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+    else if (e.key === '+' || e.key === '=') zoomAt(vw() / 2, vh() / 2, v.s * 1.4);
+    else if (e.key === '-') zoomAt(vw() / 2, vh() / 2, v.s / 1.4);
+  };
+  document.addEventListener('keydown', v.onKey, true);
+  el.querySelector('.iv-close').addEventListener('click', close);
+  el.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => imageAction(b.dataset.act, img)));
+
+  // Gestos con Pointer Events (andan desde Chromium 55: también en las tablets viejas).
+  const pts = new Map();
+  let pinch = null; let lastTap = 0; let moved = false;
+  const stage = el;
+  stage.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('.iv-bar')) return;
+    stage.setPointerCapture?.(e.pointerId);
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    moved = false;
+    if (pts.size === 2) {
+      const [a, b] = [...pts.values()];
+      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, s: v.s };
+    }
+  });
+  stage.addEventListener('pointermove', (e) => {
+    const p = pts.get(e.pointerId);
+    if (!p) return;
+    const dx = e.clientX - p.x; const dy = e.clientY - p.y;
+    if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
+    p.x = e.clientX; p.y = e.clientY;
+    if (pts.size >= 2 && pinch) {
+      const [a, b] = [...pts.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+      zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, pinch.s * (d / pinch.d));
+    } else if (pts.size === 1 && v.s > 1) {
+      v.x += dx; v.y += dy; clamp(); apply();
+    }
+  });
+  const up = (e) => {
+    if (!pts.has(e.pointerId)) return;
+    pts.delete(e.pointerId);
+    if (pts.size < 2) pinch = null;
+    if (e.type !== 'pointerup' || pts.size || moved || e.target.closest('.iv-bar')) return;
+    const now = Date.now();
+    if (now - lastTap < 320) { lastTap = 0; zoomAt(e.clientX, e.clientY, v.s > 1.05 ? 1 : 2.5); } else lastTap = now;
+  };
+  stage.addEventListener('pointerup', up);
+  stage.addEventListener('pointercancel', up);
+  stage.addEventListener('wheel', (e) => { e.preventDefault(); zoomAt(e.clientX, e.clientY, v.s * (e.deltaY < 0 ? 1.15 : 1 / 1.15)); }, { passive: false });
 }
 
 // Posición (en el documento) del nodo imagen que se dibuja con ese <img>; si ya no está, la primera imagen con el mismo src.
@@ -2230,6 +2450,24 @@ function bindSelection() {
 }
 
 /* ---------- Acciones del editor ---------- */
+// Agrega una imagen (de la barra o pegada) donde está el cursor: achicada a 1280 px, guardada aparte.
+async function insertImageFile(file, { pasted = false } = {}) {
+  if (!editor || !state.current) return;
+  const noteId = state.current.id;
+  try {
+    const { url, kb } = await compressImage(file);
+    const src = await storeImage(noteId, url);
+    if (!editor || state.current?.id !== noteId) return;
+    rememberOriginal(src, file); // para leer su texto con la foto original (v0.5.3)
+    editor.chain().focus().setImage({ src }).createParagraphNear().run();
+    let tip = '';
+    if (!localStorage.getItem('notas-ocr-ayuda') && ocrSupported()) { localStorage.setItem('notas-ocr-ayuda', '1'); tip = '. Para leer su texto, mantenela apretada'; }
+    snackbar(`Imagen ${pasted ? 'pegada' : 'agregada'} (${kb} KB)${tip}`);
+  } catch {
+    snackbar('No se pudo cargar la imagen');
+  }
+}
+
 function bindEditorUi() {
   bindTableBar();
   bindCellPress();
@@ -2263,17 +2501,7 @@ function bindEditorUi() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || !editor) return;
-    try {
-      const { url, kb } = await compressImage(file);
-      const src = await storeImage(state.current.id, url);
-      rememberOriginal(src, file); // para leer su texto con la foto original (v0.5.3)
-      editor.chain().focus().setImage({ src }).createParagraphNear().run();
-      let tip = '';
-      if (!localStorage.getItem('notas-ocr-ayuda') && ocrSupported()) { localStorage.setItem('notas-ocr-ayuda', '1'); tip = '. Para leer su texto, mantenela apretada'; }
-      snackbar(`Imagen agregada (${kb} KB)${tip}`);
-    } catch {
-      snackbar('No se pudo cargar la imagen');
-    }
+    await insertImageFile(file);
   });
 
   $('#note-title').addEventListener('input', () => {
