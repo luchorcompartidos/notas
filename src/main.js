@@ -12,6 +12,7 @@ import {
   selToggleMark, selClear, selCopy, selPaste, selDeleteLines, getCellClip,
   selMerge, selSplit, cellMergeInfo, mergeCursor, splitCursor,
   isAudioSrc, formatDuration, insertAudioAfter, fixAudioDuration, setModos, modosDe,
+  plegar, pliegueDe, erroresDe, irAError,
 } from './editor.js';
 import { LENGUAJES, nombreLenguaje, esLenguaje } from './codigo.js';
 import { colName, listText } from './seleccion.js';
@@ -826,9 +827,11 @@ function paintEditorChrome() {
   const chips = $('#note-chips');
   chips.innerHTML = (fs.length ? `<button class="chip ripple" id="chip-folders">${icon('folder')}<span>${fs.length === 1 ? esc(folderPath(fs[0])) : `En ${fs.length} carpetas`}</span></button>` : '')
     + ls.map((id) => { const l = labelById(id); return `<button class="chip ripple" data-label-chip="1"><i class="dot" style="background:${esc(l.color || '#757575')}"></i><span>${esc(l.name)}</span></button>`; }).join('')
-    + (c.codeLang ? `<button class="chip chip-code ripple" id="chip-code" title="Modo código: tocá para cambiar el lenguaje">&lt;/&gt; ${esc(nombreLenguaje(c.codeLang))}</button>` : '');
+    + (c.codeLang ? `<button class="chip chip-code ripple" id="chip-code" title="Modo código: tocá para cambiar el lenguaje, plegar o desplegar">&lt;/&gt; ${esc(nombreLenguaje(c.codeLang))}</button>` : '')
+    + errChipHtml(c);
   chips.hidden = !fs.length && !ls.length && !c.codeLang;
-  chips.querySelector('#chip-code')?.addEventListener('click', (e) => { if (!trashed && !viewOnly) openCodeMenu(e.currentTarget); });
+  chips.querySelector('#chip-code')?.addEventListener('click', (e) => openCodeMenu(e.currentTarget));
+  chips.querySelector('#chip-err')?.addEventListener('click', (e) => openErrMenu(e.currentTarget));
   chips.querySelector('#chip-folders')?.addEventListener('click', () => showOccurrences(c.id));
   chips.querySelectorAll('[data-label-chip]').forEach((b) => b.addEventListener('click', () => openPicker([c.id], 'labels')));
 
@@ -915,7 +918,7 @@ async function openNote(id, { push = true, isNew = false, meta = {} } = {}) {
     updateToolbar(editor);
   };
   c.ajustes.observe(c.ajustesObserver);
-  setModos(editor, { lang: c.codeLang, nros: !!noteById(id)?.lineNumbers });
+  setModos(editor, { lang: c.codeLang, nros: !!noteById(id)?.lineNumbers, errores: errMarksOn() });
   if (c.codeLang) paintEditorChrome();
   $('#link-previews').dataset.urls = '';
   scheduleLinkPreviews(400);
@@ -1022,6 +1025,8 @@ async function saveSummaryNow() {
 }
 
 function updateToolbar(ed) {
+  const c = state.current;
+  if (c && c.codeLang && ed === editor && errKey(ed) !== c.errKey) paintEditorChrome();
   document.querySelectorAll('#toolbar [data-cmd]').forEach((b) => {
     const cmd = b.dataset.cmd;
     b.classList.toggle('active', isActive(ed, cmd));
@@ -2948,7 +2953,7 @@ function bindEditorUi() {
         ? { label: 'Mostrar en la pantalla principal', onClick: () => hideNotes([c.id], false) }
         : { label: 'Ocultar de la pantalla principal', onClick: () => hideNotes([c.id], true) }]),
       { label: 'Numerar renglones', checked: !!modosDe(editor).nros, onClick: () => toggleLineNumbers(c) },
-      { label: c.codeLang ? `Modo código: ${nombreLenguaje(c.codeLang)}…` : 'Modo código (resaltar)…', disabled: !canEditNote(c.id), onClick: () => openCodeMenu($('#btn-menu-editor')) },
+      { label: c.codeLang ? `Modo código: ${nombreLenguaje(c.codeLang)}…` : 'Modo código (resaltar)…', disabled: !canEditNote(c.id) && !c.codeLang, onClick: () => openCodeMenu($('#btn-menu-editor')) },
       { label: 'Estadísticas e Info de la nota', onClick: () => showNoteStats(c.id) },
       { label: 'Historial de versiones', onClick: () => showVersions(c.id) },
       { label: 'Enviar… (a través de →)', onClick: () => openSendSheet([c.id]) },
@@ -2990,14 +2995,63 @@ function toggleLineNumbers(c) {
 }
 
 // Modo código: letra de ancho fijo, sin corrector y con resaltado. Es de la nota: lo ven todos los que la comparten.
+// v0.7.2: el mismo menú (chip «</> Lenguaje» o ⋮) suma «Plegar todo», «Desplegar todo» y «Marcar errores», que son de
+// la pantalla (no cambian la nota); quien solo puede ver la nota también los usa, pero no puede cambiar el lenguaje.
 function openCodeMenu(anchor) {
   const c = state.current;
   if (!c || !editor || !c.ajustes) return;
-  openMenu(anchor || $('#btn-menu-editor'), [
-    { label: 'Desactivado (texto común)', checked: !c.codeLang, onClick: () => setCodeLang(c, '') },
-    { divider: true },
-    ...LENGUAJES.map(([k, name]) => ({ label: name, checked: c.codeLang === k, onClick: () => setCodeLang(c, k) })),
-  ]);
+  const puede = canEditNote(c.id) && !c.trashed;
+  const items = [];
+  if (c.codeLang) {
+    const pl = pliegueDe(editor);
+    items.push(
+      { label: 'Plegar todo', disabled: !pl.regiones, onClick: () => plegar(editor, true) },
+      { label: 'Desplegar todo', disabled: !pl.plegadas, onClick: () => plegar(editor, false) },
+      { label: 'Marcar errores de sintaxis', checked: errMarksOn(), onClick: () => toggleErrMarks() },
+      { divider: true },
+    );
+  }
+  if (puede) {
+    items.push(
+      { label: 'Desactivado (texto común)', checked: !c.codeLang, onClick: () => setCodeLang(c, '') },
+      { divider: true },
+      ...LENGUAJES.map(([k, name]) => ({ label: name, checked: c.codeLang === k, onClick: () => setCodeLang(c, k) })),
+    );
+  }
+  if (!items.length) return;
+  if (items[items.length - 1].divider) items.pop();
+  openMenu(anchor || $('#btn-menu-editor'), items);
+}
+
+// Errores de sintaxis (v0.7.2): marcas onduladas y el chip «N errores» (toca → lista; cada uno lleva a su renglón).
+// Se pueden apagar por dispositivo (localStorage), para todas las notas.
+const errMarksOn = () => localStorage.getItem('notas-errores-codigo') !== '0';
+function toggleErrMarks() {
+  const on = !errMarksOn();
+  localStorage.setItem('notas-errores-codigo', on ? '1' : '0');
+  if (editor) setModos(editor, { errores: on });
+  paintEditorChrome();
+  snackbar(on ? 'Se marcan los errores de sintaxis' : 'Errores de sintaxis sin marcar (en este dispositivo)');
+}
+const errKey = (ed) => { const e = erroresDe(ed); return `${e.on}:${e.lista.length}:${e.grande}`; };
+function errChipHtml(c) {
+  if (!c.codeLang || !editor) { c.errKey = ''; return ''; }
+  const e = erroresDe(editor);
+  c.errKey = errKey(editor);
+  if (!e.on || !e.lista.length) return '';
+  const n = e.lista.length;
+  const txt = n >= 100 ? 'Más de 99 errores' : n === 1 ? '1 error' : `${n} errores`;
+  return `<button class="chip chip-err ripple" id="chip-err" title="Errores de sintaxis: tocá para verlos">${icon('error')}<span>${txt}</span></button>`;
+}
+function openErrMenu(anchor) {
+  if (!editor) return;
+  const { lista } = erroresDe(editor);
+  const items = lista.slice(0, 40).map((e, i) => ({ label: `<b>Renglón ${e.nro}:</b> ${esc(e.msg)}`, onClick: () => irAError(editor, i) }));
+  if (lista.length > 40) items.push({ label: `… y ${lista.length - 40} más`, disabled: true });
+  items.push({ divider: true }, {
+    label: 'Solo se revisa la sintaxis (signos, comillas, etiquetas, sangría), no la lógica ni los nombres', disabled: true,
+  }, { label: 'Dejar de marcar errores', onClick: () => toggleErrMarks() });
+  openMenu(anchor, items);
 }
 function setCodeLang(c, lang) {
   if (state.current !== c || !c.ajustes || !canEditNote(c.id) || lang === c.codeLang) return;

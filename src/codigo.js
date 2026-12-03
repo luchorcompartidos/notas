@@ -188,7 +188,7 @@ function lexico(text, lang, base, out) {
 
 // HTML: comentarios, <!DOCTYPE>, etiquetas con sus atributos, entidades (&amp;) y, dentro de <script> y <style>,
 // JavaScript y CSS.
-const RE_HTML = /<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<\?[\s\S]*?(?:\?>|$)|<![^>]*>?|<\/?[A-Za-z][\w:.-]*(?:[^>"']|"[^"]*"|'[^']*')*>?|&#?\w+;/g;
+export const RE_HTML = /<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<\?[\s\S]*?(?:\?>|$)|<![^>]*>?|<\/?[A-Za-z][\w:.-]*(?:[^>"']|"[^"]*"|'[^']*')*>?|&#?\w+;/g;
 function etiqueta(s, base, out) {
   const nm = /^<\/?[A-Za-z][\w:.-]*/.exec(s);
   out.push([base, base + nm[0].length, 't']);

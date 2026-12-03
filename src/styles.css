@@ -217,6 +217,36 @@ svg { fill: currentColor; display: block; }
 [data-scheme="dark"] .ProseMirror .tk-f, [data-scheme="dark"] .ProseMirror .tk-d { color: #D2A8FF; }
 [data-scheme="dark"] .ProseMirror .tk-t { color: #7EE787; }
 [data-scheme="dark"] .ProseMirror .tk-a { color: #FFA657; }
+/* Plegado de bloques y errores del modo código (v0.7.2). La flecha es un <span> vacío al final del renglón que abre (en
+   el flujo, así Chrome no se confunde al mover el cursor) y se dibuja con su ::before, fuera del flujo (absolute sin
+   «top»: a la altura del último renglón visual) y llevado al margen con «left». Sin letras de más en el renglón. */
+.ProseMirror.modo-codigo { position: relative; padding-left: 18px; --lh: 21px; }
+.ProseMirror.modo-codigo.con-nros { padding-left: calc(var(--nro-dig, 2) * 7.5px + 30px); }
+.ProseMirror .pleg-flecha { cursor: pointer; -webkit-user-select: none; user-select: none; }
+.ProseMirror .pleg-flecha::before {
+  content: "▾"; position: absolute; left: 0; width: 16px; text-align: center;
+  font: 400 13px/var(--lh, 21px) system-ui, sans-serif; font-style: normal; text-decoration: none;
+  color: var(--on-surface-variant); opacity: .5;
+}
+.ProseMirror .pleg-flecha[data-pleg="cerrado"]::before { content: "▸"; opacity: 1; color: var(--primary); }
+.ProseMirror.modo-codigo.con-nros .pleg-flecha::before { left: calc(var(--nro-dig, 2) * 7.5px + 11px); }
+.ProseMirror h1 .pleg-flecha { --lh: 31.2px; } .ProseMirror h2 .pleg-flecha { --lh: 25.65px; }
+.ProseMirror .pleg-oculto { display: none !important; }
+.ProseMirror .pleg-pill {
+  display: inline-block; margin: 0 4px; padding: 0 7px; border-radius: 8px; vertical-align: 1px;
+  font: 700 11px/15px system-ui, sans-serif; letter-spacing: 1px; font-style: normal; text-decoration: none;
+  color: var(--on-secondary-container, #1D192B); background: var(--secondary-container, #E8DEF8); cursor: pointer;
+  -webkit-user-select: none; user-select: none;
+}
+.ProseMirror .pleg-pill::before { content: "⋯"; }
+@media (pointer: coarse) { .ProseMirror .pleg-flecha::before { width: 18px; font-size: 15px; } }
+.ProseMirror .err-marca { text-decoration: underline wavy #D93025; text-decoration-skip-ink: none; text-underline-offset: 3px; }
+.ProseMirror.con-nros .con-error[data-nro]::before, .ProseMirror.con-nros .con-error .nro-br { color: #D93025; opacity: 1; font-weight: 700; }
+[data-scheme="dark"] .ProseMirror .err-marca { text-decoration-color: #F85149; }
+[data-scheme="dark"] .ProseMirror.con-nros .con-error[data-nro]::before { color: #F85149; }
+.chip.chip-err { color: #B3261E; border-color: #F2B8B5; }
+.chip.chip-err svg { fill: currentColor; }
+[data-scheme="dark"] .chip.chip-err { color: #F2B8B5; border-color: #8C1D18; }
 .chip.chip-code { font-family: ui-monospace, 'Roboto Mono', 'Droid Sans Mono', monospace; }
 
 /* Barra de formato: siempre justo arriba del teclado */

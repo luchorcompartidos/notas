@@ -1,7 +1,11 @@
 // Editor real de ANote (createEditor de src/editor.js) con Tiptap y ProseMirror reales; sin Yjs.
-import { createEditor, runCommand, setModos, modosDe } from '../../src/editor.js';
+import { createEditor, runCommand, setModos, modosDe, plegar, pliegueDe, erroresDe, irAError } from '../../src/editor.js';
 window.ed = createEditor(document.getElementById('ed'), { ydoc: null, onUpdate() {}, onState() {}, reminderIds: () => new Set() });
 window.runCommand = runCommand;
+window.plegar = (todo) => plegar(ed, todo);
+window.pliegueDe = () => pliegueDe(ed);
+window.erroresDe = () => erroresDe(ed).lista.map(({ msg, nro }) => `${nro}: ${msg}`);
+window.irAError = (i) => irAError(ed, i);
 window.setModos = (m) => setModos(ed, m);
 window.modosDe = () => { const { lang, nros, total } = modosDe(ed); return { lang, nros, total }; };
 // Pone el contenido y la selección: «|» marca el cursor; «[» y «]» una selección.

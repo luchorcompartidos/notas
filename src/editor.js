@@ -19,6 +19,7 @@ import { findWrapping } from '@tiptap/pm/transform';
 import { Slice, Fragment } from '@tiptap/pm/model';
 import * as Sel from './seleccion.js';
 import { resaltar, sangriaSiguiente, unidadSangria } from './codigo.js';
+import { regionesPlegado, buscarErrores, inicios, renglonDe } from './analisis-codigo.js';
 
 const rid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 const reminderKey = new PluginKey('casillasConRecordatorio');
@@ -1647,24 +1648,35 @@ const MAX_RESALTAR = 200000;  // caracteres; más allá no se resalta
 const GRANDE = 30000;         // desde este tamaño, el resaltado espera a que se deje de escribir
 
 // Texto para resaltar: cada bloque de texto es un renglón, y cada salto de línea (Shift + Enter) también; las tablas
-// cortan y no se resaltan. pos[i] = posición en el documento del carácter i del texto.
+// cortan y no se resaltan. pos[i] = posición en el documento del carácter i del texto. lineas[k] (v0.7.2, plegado y
+// errores) = bloque del renglón k del texto ({ blk, size }), si es el último renglón de su bloque (ultima) y su número
+// tal como lo muestra la numeración (nro: las tablas no cuentan).
 function textoParaResaltar(doc) {
   let text = '';
   const pos = [];
+  const lineas = [];
+  let n = 0;
   doc.descendants((node, p) => {
     if (text.length > MAX_RESALTAR) return false;
-    if (node.type.name === 'table') { text += '\n'; pos.push(p); return false; }
+    if (node.type.name === 'table') {
+      text += '\n'; pos.push(p);
+      lineas.push({ blk: p, size: node.nodeSize, ultima: true, nro: Math.max(1, n), tabla: true });
+      return false;
+    }
     if (!node.isTextblock) return true;
+    lineas.push({ blk: p, size: node.nodeSize, ultima: false, nro: ++n });
     node.forEach((ch, off) => {
       const at = p + 1 + off;
       if (ch.isText) { text += ch.text; for (let i = 0; i < ch.text.length; i++) pos.push(at + i); }
-      else { text += ch.type.name === 'hardBreak' ? '\n' : '￼'; pos.push(at); }
+      else if (ch.type.name === 'hardBreak') { text += '\n'; pos.push(at); lineas.push({ blk: p, size: node.nodeSize, ultima: false, nro: ++n }); }
+      else { text += '￼'; pos.push(at); }
     });
+    lineas[lineas.length - 1].ultima = true;
     text += '\n';
     pos.push(p + node.nodeSize - 1);
     return false;
   });
-  return { text, pos };
+  return { text, pos, lineas };
 }
 
 // Numeración: cada bloque de texto fuera de las tablas (párrafo, título, renglón de una lista o de una casilla) es un
@@ -1697,15 +1709,20 @@ function numerar(doc, decos) {
 function calcularModos(doc, lang, nros) {
   const decos = [];
   const total = nros ? numerar(doc, decos) : 0;
+  let info = null;
   if (lang) {
-    const { text, pos } = textoParaResaltar(doc);
-    for (const [a, b, c] of resaltar(text.length > MAX_RESALTAR ? text.slice(0, MAX_RESALTAR) : text, lang)) {
-      const from = pos[a];
-      const to = pos[b - 1] + 1;
+    const r = textoParaResaltar(doc);
+    const text = r.text.length > MAX_RESALTAR ? r.text.slice(0, MAX_RESALTAR) : r.text;
+    const toks = resaltar(text, lang);
+    for (const [a, b, c] of toks) {
+      const from = r.pos[a];
+      const to = r.pos[b - 1] + 1;
       if (to > from) decos.push(Decoration.inline(from, to, { class: `tk-${c}` }));
     }
+    // Lo usan el plegado y los errores (v0.7.2), sin volver a recorrer la nota.
+    info = { doc, lang, text, pos: r.pos, lineas: r.lineas, toks, grande: r.text.length > MAX_RESALTAR };
   }
-  return { lang, nros, total, deco: DecorationSet.create(doc, decos), pend: false };
+  return { lang, nros, total, deco: DecorationSet.create(doc, decos), pend: false, info };
 }
 
 const enCodigo = (state) => !!modosKey.getState(state)?.lang;
@@ -1759,6 +1776,249 @@ function adaptarPlugins(editor) {
   }
 }
 
+/* ---------- Modo código: plegado de bloques y errores de sintaxis (v0.7.2) ---------- */
+// Las dos cosas son solo de la pantalla (decoraciones): la nota no cambia, no se sincroniza y al cerrarla se despliega
+// todo. Las regiones y los errores los calcula src/analisis-codigo.js sobre el mismo texto que el resaltado.
+export const plegadoKey = new PluginKey('plegado');
+export const erroresKey = new PluginKey('errores');
+const PLEG_VACIO = { lang: '', info: null, regiones: [], plegadas: [], deco: DecorationSet.empty };
+
+// Regiones del texto → regiones del documento: { blk (bloque que abre), size, from/to (lo que se oculta), n renglones }.
+// Solo se pliega desde el último renglón de un bloque hasta el último renglón de otro (un bloque con saltos de línea no
+// se puede ocultar por partes).
+function armarRegiones(info) {
+  if (!info || info.grande) return [];
+  const { lineas, text } = info;
+  const starts = inicios(text);
+  const out = [];
+  const vistas = new Map();
+  for (const [a, b] of regionesPlegado(text, info.lang, info.toks)) {
+    const la = lineas[a]; const lb = lineas[b]; const l1 = lineas[a + 1];
+    if (!la || !lb || !l1 || !la.ultima || !lb.ultima || la.tabla) continue;
+    // clave = texto del renglón que abre + cuántos iguales hay antes: con ella el pliegue sobrevive a los cambios que
+    // reemplazan toda la nota (los que llegan de otro equipo y Deshacer, por Yjs).
+    const t = text.slice(starts[a], (starts[a + 1] || text.length + 1) - 1).trim();
+    const k = vistas.get(t) || 0;
+    vistas.set(t, k + 1);
+    out.push({ blk: la.blk, size: la.size, from: l1.blk, to: lb.blk + lb.size, n: b - a, clave: `${t}\u0000${k}` });
+  }
+  return out;
+}
+
+// La flecha y la marca «⋯» son widgets dentro del renglón (no decoraciones del bloque): ProseMirror guarda las
+// decoraciones de los bloques de primer nivel en una sola lista que recorre entera por cada renglón al redibujar, y con
+// miles de flechas cada letra tardaba ~100 ms en una nota de 7500 renglones. Los widgets quedan dentro de cada renglón.
+function widgetPliegue(clase, cerrada, n) {
+  return (view, getPos) => {
+    const s = document.createElement('span');
+    s.className = clase;
+    s.contentEditable = 'false';
+    if (clase === 'pleg-flecha') s.dataset.pleg = cerrada ? 'cerrado' : 'abierto';
+    s.title = cerrada ? `${n} ${n === 1 ? 'renglón oculto' : 'renglones ocultos'}: tocá para mostrar` : 'Plegar este bloque';
+    s.addEventListener('mousedown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const pos = getPos();
+      if (typeof pos !== 'number') return;
+      const $p = view.state.doc.resolve(pos);
+      alternarPliegue(view, $p.before($p.depth));
+    });
+    return s;
+  };
+}
+
+function decoPliegues(doc, regiones, plegadas) {
+  const decos = [];
+  const ocultos = new Set();
+  const plegada = new Set(plegadas.map((p) => p.blk));
+  for (const r of regiones) {
+    const cerrada = plegada.has(r.blk);
+    // Al final del renglón (al principio, Chrome se confunde con el cursor: Inicio y Retroceso dejaban de andar).
+    decos.push(Decoration.widget(r.blk + r.size - 1, widgetPliegue('pleg-flecha', cerrada, r.n), { side: 1, key: cerrada ? `flc${r.n}` : 'fla', ignoreSelection: true, marks: [] }));
+    if (!cerrada) continue;
+    decos.push(Decoration.widget(r.blk + r.size - 1, widgetPliegue('pleg-pill', true, r.n), { side: 2, key: `plp${r.n}`, ignoreSelection: true, marks: [] }));
+    doc.nodesBetween(r.from, r.to, (node, p) => {
+      if (p < r.from) return true;
+      if (node.isTextblock || node.type.name === 'table' || node.type.name === 'image') {
+        if (!ocultos.has(p)) { ocultos.add(p); decos.push(Decoration.node(p, p + node.nodeSize, { class: 'pleg-oculto' })); }
+        return false;
+      }
+      return true;
+    });
+  }
+  return DecorationSet.create(doc, decos);
+}
+
+function pluginPlegado() {
+  return new Plugin({
+    key: plegadoKey,
+    state: {
+      init: () => PLEG_VACIO,
+      apply: (tr, v, _old, state) => {
+        const m = modosKey.getState(state);
+        if (!m?.lang) return v.lang || v.regiones.length ? PLEG_VACIO : v;
+        const meta = tr.getMeta(plegadoKey);
+        let { plegadas, regiones } = v;
+        const fresco = m.info && m.info !== v.info;
+        if (m.lang !== v.lang) plegadas = [];
+        else if (tr.docChanged) plegadas = plegadas.map((p) => ({ ...p, blk: tr.mapping.map(p.blk, 1) }));
+        if (fresco) regiones = armarRegiones(m.info);
+        else if (tr.docChanged) {
+          regiones = regiones.map((r) => ({ ...r, blk: tr.mapping.map(r.blk, 1), from: tr.mapping.map(r.from, 1), to: tr.mapping.map(r.to, -1) }))
+            .filter((r) => r.to > r.from);
+        }
+        const de = (r) => ({ blk: r.blk, clave: r.clave });
+        if (meta?.alternar != null) {
+          const r = regiones.find((x) => x.blk === meta.alternar);
+          if (plegadas.some((p) => p.blk === meta.alternar)) plegadas = plegadas.filter((p) => p.blk !== meta.alternar);
+          else if (r) plegadas = plegadas.concat(de(r));
+        }
+        if (meta?.todo) plegadas = regiones.map(de);
+        if (meta?.nada) plegadas = [];
+        const porBlk = plegadas.length ? new Map(regiones.map((r) => [r.blk, r])) : null;
+        if ((fresco || meta) && plegadas.length) {
+          const porClave = new Map(regiones.map((r) => [r.clave, r]));
+          const usadas = new Set();
+          plegadas = plegadas.map((p) => { const r = porBlk.get(p.blk); return (r && r.clave === p.clave ? r : null) || porClave.get(p.clave) || r; })
+            .filter((r) => r && !usadas.has(r.blk) && usadas.add(r.blk)).map(de);
+        }
+        // El cursor entró en algo oculto (buscar, ir a un error, Deshacer…): se despliega.
+        if (!meta && plegadas.length && (tr.selectionSet || tr.docChanged)) {
+          const { from, to } = state.selection;
+          const dentro = (r) => (from > r.from && from < r.to) || (to > r.from && to < r.to);
+          plegadas = plegadas.filter((p) => { const r = porBlk.get(p.blk); return !r || !dentro(r); });
+        }
+        const cambio = fresco || meta || plegadas.length !== v.plegadas.length || plegadas.some((p, i) => p.blk !== v.plegadas[i].blk);
+        const deco = cambio || m.lang !== v.lang ? decoPliegues(state.doc, regiones, plegadas)
+          : tr.docChanged ? v.deco.map(tr.mapping, tr.doc) : v.deco;
+        return { lang: m.lang, info: m.info, regiones, plegadas, deco };
+      },
+    },
+    props: { decorations: (state) => plegadoKey.getState(state)?.deco },
+  });
+}
+
+// Pliega o despliega el bloque que abre en blk. Si el cursor queda adentro de lo que se oculta, pasa al final del renglón
+// que abre (si no, se volvería a desplegar solo).
+function alternarPliegue(view, blk) {
+  const st = plegadoKey.getState(view.state);
+  const r = st?.regiones.find((x) => x.blk === blk);
+  if (!r) return;
+  const tr = view.state.tr.setMeta(plegadoKey, { alternar: blk }).setMeta('addToHistory', false);
+  const { from, to } = view.state.selection;
+  if (!st.plegadas.some((p) => p.blk === blk) && ((from > r.from && from < r.to) || (to > r.from && to < r.to))) {
+    tr.setSelection(TextSelection.create(tr.doc, r.blk + r.size - 1));
+  }
+  view.dispatch(tr);
+}
+
+// «Plegar todo» / «Desplegar todo» (menú del modo código).
+export function plegar(editor, todo) {
+  if (!editor || editor.isDestroyed) return;
+  const { view } = editor;
+  const st = plegadoKey.getState(view.state);
+  if (!st) return;
+  const tr = view.state.tr.setMeta(plegadoKey, todo ? { todo: true } : { nada: true }).setMeta('addToHistory', false);
+  if (todo) {
+    const { from } = view.state.selection;
+    const fuera = st.regiones.filter((r) => from > r.from && from < r.to).sort((a, b) => a.blk - b.blk)[0];
+    if (fuera) tr.setSelection(TextSelection.create(tr.doc, fuera.blk + fuera.size - 1));
+  }
+  view.dispatch(tr);
+}
+export const pliegueDe = (editor) => {
+  const st = editor && !editor.isDestroyed && plegadoKey.getState(editor.state);
+  return { regiones: st?.regiones.length || 0, plegadas: st?.plegadas.length || 0 };
+};
+
+// Errores: se calculan al abrir la nota o cambiar el lenguaje, y al dejar de escribir (0,8 s), no a cada letra (el código
+// a medio escribir siempre tiene «errores»). Mientras tanto, las marcas se corren con el texto.
+const ERR_VACIO = { lang: '', on: true, lista: [], deco: DecorationSet.empty, pend: false };
+const ESPERA_ERRORES = 800;
+
+function calcularErrores(doc, lang, on, m) {
+  const info = m?.info && m.info.doc === doc ? m.info : (() => {
+    const r = textoParaResaltar(doc);
+    const text = r.text.length > MAX_RESALTAR ? r.text.slice(0, MAX_RESALTAR) : r.text;
+    return { text, pos: r.pos, lineas: r.lineas, toks: resaltar(text, lang), grande: r.text.length > MAX_RESALTAR };
+  })();
+  if (info.grande) return { lang, on, lista: [], deco: DecorationSet.empty, pend: false, grande: true };
+  const { text, pos, lineas } = info;
+  const starts = inicios(text);
+  const nroDe = (off) => lineas[renglonDe(starts, off)]?.nro || 1;
+  const lista = [];
+  const decos = [];
+  const marcados = new Set();
+  for (const e of buscarErrores(text, lang, info.toks)) {
+    let { a, b } = e;
+    while (a > 0 && text[a] === '\n') a--;      // un error en el fin de renglón se marca en su último carácter
+    if (b <= a) b = a + 1;
+    while (b - 1 > a && text[b - 1] === '\n') b--;
+    const from = pos[a]; const to = pos[b - 1] + (text[b - 1] === '\n' ? 0 : 1);
+    if (from == null || to == null) continue;
+    const msg = e.msg.replace('{r}', e.ref != null ? String(nroDe(e.ref)) : '?');
+    const nro = nroDe(a);
+    lista.push({ from, to: Math.max(to, from + 1), msg, nro });
+    if (to > from) decos.push(Decoration.inline(from, to, { class: 'err-marca', title: msg }));
+    const l = lineas[renglonDe(starts, a)];
+    if (l && !l.tabla && !marcados.has(l.blk)) { marcados.add(l.blk); decos.push(Decoration.node(l.blk, l.blk + l.size, { class: 'con-error' })); }
+  }
+  return { lang, on, lista, deco: DecorationSet.create(doc, decos), pend: false };
+}
+
+function pluginErrores() {
+  return new Plugin({
+    key: erroresKey,
+    state: {
+      init: () => ERR_VACIO,
+      apply: (tr, v, _old, state) => {
+        const m = modosKey.getState(state);
+        const mm = tr.getMeta(modosKey);
+        const me = tr.getMeta(erroresKey);
+        const on = mm && 'errores' in mm ? !!mm.errores : v.on;
+        const lang = m?.lang || '';
+        if (!lang || !on) return v.lista.length || v.pend || v.lang !== lang || v.on !== on ? { ...ERR_VACIO, lang, on } : v;
+        if (lang !== v.lang || on !== v.on || me?.calcular || (mm && 'lang' in mm)) return calcularErrores(state.doc, lang, on, m);
+        if (tr.docChanged) {
+          const lista = v.lista.map((e) => ({ ...e, from: tr.mapping.map(e.from, 1), to: tr.mapping.map(e.to, -1) })).filter((e) => e.to > e.from);
+          return { ...v, lista, deco: v.deco.map(tr.mapping, tr.doc), pend: true };
+        }
+        return v;
+      },
+    },
+    view: () => {
+      let timer = 0;
+      const programar = (view) => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          if (view.isDestroyed) return;
+          if (view.composing) { programar(view); return; }
+          if (erroresKey.getState(view.state)?.pend) view.dispatch(view.state.tr.setMeta(erroresKey, { calcular: true }).setMeta('addToHistory', false));
+        }, ESPERA_ERRORES);
+      };
+      return {
+        update: (view, prev) => { if (prev.doc !== view.state.doc && erroresKey.getState(view.state)?.pend) programar(view); },
+        destroy: () => clearTimeout(timer),
+      };
+    },
+    props: { decorations: (state) => erroresKey.getState(state)?.deco },
+  });
+}
+
+// Lista de errores para el aviso «N errores» (main.js): [{ from, to, msg, nro }], si está activado y si la nota es enorme.
+export const erroresDe = (editor) => {
+  const st = editor && !editor.isDestroyed && erroresKey.getState(editor.state);
+  return { on: st ? st.on : true, lista: st?.lista || [], grande: !!st?.grande, lang: st?.lang || '' };
+};
+// Lleva el cursor al error i (si está plegado, se despliega solo).
+export function irAError(editor, i) {
+  const e = erroresDe(editor).lista[i];
+  if (!e) return;
+  const { view } = editor;
+  const at = Math.min(e.from, view.state.doc.content.size);
+  view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(at))).scrollIntoView());
+  view.focus();
+}
+
 const ModosNota = Extension.create({
   name: 'modosNota',
   priority: 1000,  // antes que las listas, las tablas y el Enter común
@@ -1777,14 +2037,15 @@ const ModosNota = Extension.create({
     return [new Plugin({
       key: modosKey,
       state: {
-        init: () => ({ lang: '', nros: false, total: 0, deco: DecorationSet.empty, pend: false }),
+        init: () => ({ lang: '', nros: false, total: 0, deco: DecorationSet.empty, pend: false, info: null }),
         apply: (tr, v, _old, state) => {
           const meta = tr.getMeta(modosKey);
           if (!meta && !tr.docChanged) return v;
+          if (meta && 'errores' in meta && !('lang' in meta) && !('nros' in meta) && !tr.docChanged) return v;
           let { lang, nros } = v;
           if (meta && 'lang' in meta) lang = meta.lang || '';
           if (meta && 'nros' in meta) nros = !!meta.nros;
-          if (!lang && !nros) return { lang, nros, total: 0, deco: DecorationSet.empty, pend: false };
+          if (!lang && !nros) return { lang, nros, total: 0, deco: DecorationSet.empty, pend: false, info: null };
           // Mientras el teclado está componiendo una palabra (Android) o en notas muy largas, el resaltado se corre
           // con el texto y se vuelve a calcular al terminar (cambiarlo en medio de la composición confunde al teclado).
           if (!meta && lang && (ref.view?.composing || state.doc.content.size > GRANDE)) {
@@ -1830,7 +2091,7 @@ const ModosNota = Extension.create({
           return true;
         },
       },
-    })];
+    }), pluginPlegado(), pluginErrores()];
   },
   addKeyboardShortcuts() {
     return { Enter: () => enterConSangria(this.editor) };
