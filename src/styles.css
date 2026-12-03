@@ -875,3 +875,19 @@ body:has(#view-editor.active) .snackbar { bottom: calc(var(--toolbar-h) + 12px +
 .voz-hint { color: var(--on-surface-variant); font-size: 14px; }
 .voz-error { color: var(--on-surface); font-weight: 500; }
 .voz-note { font-size: 13px; }
+/* Dictado por voz, Parte 2 (v0.6.1): propuesta de recordatorio */
+.voz-rem { margin-top: 4px; }
+.voz-rem-box { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border-radius: 16px; background: var(--secondary-container, var(--surface-container-high)); color: var(--on-secondary-container, var(--on-surface)); }
+.voz-rem-box svg { width: 22px; height: 22px; fill: currentColor; flex: 0 0 auto; margin-top: 1px; }
+.voz-rem-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.voz-rem-text strong { font-size: 15px; font-weight: 500; }
+.voz-rem-text small { font-size: 13px; opacity: .85; overflow-wrap: anywhere; }
+.voz[data-state="proposal"] .voz-mic { opacity: .55; }
+.voz[data-state="proposal"] .voz-mic::before { display: none; }
+/* Ajustes (v0.6.1) */
+.set-opt { align-items: flex-start; text-align: left; }
+.set-opt > span:last-child { white-space: normal; overflow: visible; }
+.set-opt small { color: var(--on-surface-variant); font-size: 12.5px; line-height: 1.35; }
+.set-opt .radio { margin-top: 2px; flex: 0 0 auto; }
+.set-go svg { margin-top: 2px; }
+.set-hour { margin-top: 8px; }

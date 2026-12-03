@@ -14,6 +14,7 @@ import {
 } from './editor.js';
 import { colName, listText } from './seleccion.js';
 import { voiceSupport, startDictation, VOICE_MESSAGES } from './voz.js';
+import { parseVoiceDate, splitKeyword } from './fechas-voz.js';
 import * as Y from 'yjs';
 import { generateHTML, generateJSON } from '@tiptap/core';
 import {
@@ -1905,10 +1906,29 @@ function pickPhotoNote() {
     ${photoNoteOptions()}`, bindPhotoOptions);
 }
 
-/* ---------- Dictado por voz (v0.6.0, Parte 1: dictado → nota) ---------- */
+/* ---------- Dictado por voz (v0.6.0, Parte 1: dictado → nota; v0.6.1, Parte 2: fecha → recordatorio) ---------- */
 // Micrófono en la pantalla principal (nota nueva con lo dictado; también en ⋮ Menú) y en la barra de la nota (dicta en
 // el cursor; si el texto no tenía el foco, al final). Panel con el texto en vivo; al hacer una pausa (o con «Listo»)
 // el texto queda en la nota en una sola transacción, con «Deshacer». Reconocimiento: voz.js (plugin Voz / navegador).
+// Parte 2: si lo dictado menciona una fecha (opción A, por defecto) o empieza con «recordame…» (opción B), el panel
+// propone el recordatorio con «Quitar / Editar / Confirmar»; nunca se crea solo. Fechas: fechas-voz.js. Ajustes → Dictado.
+const VOICE_DEFAULT_HOUR = '09:00';
+function voicePrefs() {
+  const s = state.org.settings || {};
+  const hour = /^\d{1,2}:\d{2}$/.test(s.voiceDefaultHour || '') ? s.voiceDefaultHour : VOICE_DEFAULT_HOUR;
+  return { mode: s.voiceReminder === 'keyword' ? 'keyword' : 'always', hour };
+}
+// Saca la palabra clave del principio (no queda en la nota) y busca la fecha según la opción elegida.
+// proposal: null (no proponer), { at, phrase } o { at: null } (dijo «recordame» pero no se entendió la fecha).
+function prepareDictation(raw, now = Date.now()) {
+  const p = voicePrefs();
+  const k = splitKeyword(raw);
+  const text = k.keyword ? k.text : raw;
+  let proposal = null;
+  if (p.mode === 'always' || k.keyword) proposal = parseVoiceDate(text, { now, defaultHour: p.hour });
+  if (!proposal && k.keyword && text) proposal = { at: null, phrase: '' };
+  return { text, proposal, keyword: k.keyword };
+}
 let voiceInfo = { ok: false, reason: 'todavía se está revisando si este equipo puede dictar' };
 let voiceRun = null; // dictado en curso: { stop, cancel }
 let voiceCursor = null; // dónde terminó el último dictado: { noteId, at } (para seguir en el mismo renglón)
@@ -1964,11 +1984,20 @@ function startVoice({ newNote = false } = {}) {
     <div class="voz-text" id="voz-text" aria-live="polite"><span class="voz-final"></span><span class="voz-interim"></span><span class="voz-hint">Hablá: el texto aparece acá mientras dictás.</span></div>
     <p class="sheet-text voz-error" id="voz-error" hidden></p>
     <p class="sheet-text voz-note">${where}. Al hacer una pausa termina solo; para seguir, tocá de nuevo el micrófono.</p>
-    <div class="sheet-actions">
+    <div class="sheet-actions" id="voz-actions">
       <button class="text-btn ripple" id="voz-cancel">Cancelar</button>
       <span class="spacer"></span>
       <button class="text-btn ripple" id="voz-retry" hidden>${icon('mic')}<span>Probar de nuevo</span></button>
       <button class="filled-btn ripple" id="voz-done">Listo</button>
+    </div>
+    <div class="voz-rem" id="voz-rem" hidden>
+      <div class="voz-rem-box">${icon('bell')}<div class="voz-rem-text"><strong id="voz-rem-when"></strong><small id="voz-rem-why"></small></div></div>
+      <div class="sheet-actions">
+        <button class="text-btn ripple" id="voz-rem-no">Quitar</button>
+        <span class="spacer"></span>
+        <button class="text-btn ripple" id="voz-rem-edit">Editar</button>
+        <button class="filled-btn ripple" id="voz-rem-ok">Confirmar</button>
+      </div>
     </div>
   </div>`, (body) => {
     const box = body.querySelector('#voz-box');
@@ -1996,6 +2025,37 @@ function startVoice({ newNote = false } = {}) {
       snackbar(newNote ? 'Nota dictada' : 'Texto dictado agregado', 'Deshacer', () => editor?.chain().undo().run());
       return true;
     };
+    // Propuesta de recordatorio (Parte 2): para toda la nota o, si el texto quedó en una casilla, para esa casilla.
+    const showProposal = (p) => {
+      const casilla = state.current?.id === noteId && editor ? currentTaskItem(editor) : null;
+      const target = casilla ? { itemId: casilla.id, itemText: casilla.text || '' } : { itemId: null, itemText: null };
+      const forWhat = casilla ? `Para la casilla «${casilla.text || 'sin texto'}»` : 'Para toda la nota';
+      box.dataset.state = 'proposal';
+      status.textContent = newNote ? 'Nota dictada' : 'Texto dictado agregado';
+      box.querySelector('.voz-note').hidden = true;
+      box.querySelector('#voz-actions').hidden = true;
+      box.querySelector('#voz-rem').hidden = false;
+      box.querySelector('#voz-mic').setAttribute('aria-label', 'Dictado terminado');
+      box.querySelector('#voz-rem-when').textContent = p.at ? `Recordatorio: ${formatWhen(p.at)}` : '¿Agregar un recordatorio?';
+      box.querySelector('#voz-rem-why').textContent = p.at
+        ? `${forWhat} · por «${p.phrase}»`
+        : `${forWhat}. No se entendió la fecha: elegila con «Elegir fecha».`;
+      const ok = box.querySelector('#voz-rem-ok');
+      const edit = box.querySelector('#voz-rem-edit');
+      if (!p.at) { ok.textContent = 'Elegir fecha'; edit.hidden = true; }
+      const openForm = () => { closeOverlays(); setTimeout(() => openReminderForm(noteId, null, { at: p.at }), 150); };
+      box.querySelector('#voz-rem-no').addEventListener('click', () => closeOverlays());
+      edit.addEventListener('click', openForm);
+      ok.addEventListener('click', async () => {
+        if (!p.at) { openForm(); return; }
+        closeOverlays();
+        if (p.at <= Date.now()) { setTimeout(() => openReminderForm(noteId, null, { at: p.at }), 150); return; }
+        await saveReminder({
+          id: orgId(), noteId, at: p.at, repeat: null, done: false, snoozedUntil: null,
+          ...target, created: Date.now(),
+        });
+      });
+    };
     const showError = (msg) => {
       box.dataset.state = 'error';
       status.textContent = 'No se pudo dictar';
@@ -2020,10 +2080,18 @@ function startVoice({ newNote = false } = {}) {
         finished = true;
         if (voiceRun === run) voiceRun = null;
         if (cancelled) { leaveIfEmpty(); return; }
-        const ok = text ? insert(text) : false;
+        const prep = text ? prepareDictation(text) : { text: '', proposal: null };
+        if (text && !prep.text && !error) error = 'nomatch'; // solo dijo la palabra clave
+        const ok = prep.text ? insert(prep.text) : false;
         if (error && !ok) {
           if (alive()) showError(VOICE_MESSAGES[error] || VOICE_MESSAGES.client);
           else { snackbar(VOICE_MESSAGES[error] || VOICE_MESSAGES.client); leaveIfEmpty(); }
+          return;
+        }
+        if (ok && prep.proposal) {
+          if (alive()) { showProposal(prep.proposal); return; }
+          const at = prep.proposal.at;
+          snackbar(at ? `¿Recordatorio ${formatWhen(at)}?` : '¿Agregar un recordatorio?', 'Elegir', () => openReminderForm(noteId, null, { at }));
           return;
         }
         if (alive()) closeOverlays();
@@ -2049,7 +2117,7 @@ function startVoice({ newNote = false } = {}) {
       if (!finished) { run.stop(); status.textContent = STATES.processing; box.dataset.state = 'processing'; } else closeOverlays();
     });
     box.querySelector('#voz-mic').addEventListener('click', () => {
-      if (!finished) { run.stop(); status.textContent = STATES.processing; box.dataset.state = 'processing'; } else retry();
+      if (!finished) { run.stop(); status.textContent = STATES.processing; box.dataset.state = 'processing'; } else if (box.dataset.state !== 'proposal') retry();
     });
   });
 }
@@ -3715,7 +3783,8 @@ function renderDrawer() {
     ${item('archive', null, icon('archive'), `Archivo (${count((n) => n.archived && !n.trashed && !n.template)})`)}
     ${item('trash', null, icon('delete'), `Papelera (${count((n) => n.trashed)})`)}
     <div class="drawer-divider"></div>
-    <div class="drawer-item"><button class="drawer-link ripple" id="drawer-settings">${icon('settings')}<span class="drawer-label">Plazo de la papelera</span></button></div>
+    <div class="drawer-item"><button class="drawer-link ripple" id="drawer-ajustes">${icon('settings')}<span class="drawer-label">Ajustes</span></button></div>
+    <div class="drawer-item"><button class="drawer-link ripple" id="drawer-settings">${icon('history')}<span class="drawer-label">Plazo de la papelera</span></button></div>
     <div class="drawer-item"><button class="drawer-link ripple" id="drawer-autotitle">${icon('title')}<span class="drawer-label">Título automático${state.org.settings.autoTitleOn ? ' (activado)' : ''}</span></button></div>
     <div class="drawer-item"><button class="drawer-link ripple" id="drawer-copymode">${icon('copy')}<span class="drawer-label">Copiar celdas de tablas: ${COPY_MODE_LABEL[copyModeDefault()]}</span></button></div>
     ${state.mode === 'cloud' ? `<div class="drawer-item"><button class="drawer-link ripple" id="drawer-security">${icon('lock')}<span class="drawer-label">Seguridad de la cuenta</span></button></div>` : ''}
@@ -3740,6 +3809,7 @@ function renderDrawer() {
     applyView(b.dataset.view || null);
     setFilter({ kind: 'notes' });
   }));
+  $('#drawer-ajustes').addEventListener('click', () => { closeOverlays(); showSettings(); });
   $('#drawer-settings').addEventListener('click', () => { closeOverlays(); showTrashSettings(); });
   $('#drawer-autotitle').addEventListener('click', () => { closeOverlays(); showAutoTitleSettings(); });
   $('#drawer-copymode').addEventListener('click', () => { closeOverlays(); showCopyModeSettings(); });
@@ -4299,6 +4369,53 @@ function renderSelectActions() {
   box.appendChild(m);
 }
 $('#btn-select-close').addEventListener('click', clearSelection);
+
+/* ---------- Ajustes (v0.6.1): dictado por voz y accesos a los demás ajustes ---------- */
+// Los ajustes se guardan por cuenta en settings/prefs (valen en todos los dispositivos). Los ítems sueltos del menú
+// lateral (papelera, título automático, copiar celdas) siguen ahí; acá hay además un acceso a cada uno.
+function showSettings() {
+  const st = state.org.settings;
+  const vp = voicePrefs();
+  const trash = TRASH_OPTIONS.find(([d]) => d === st.trashDays)?.[1] || `${st.trashDays} días`;
+  const opt = (k, title, desc) => `<button class="picker-item ripple set-opt" data-vrem="${k}"><span class="radio${vp.mode === k ? ' on' : ''}"></span><span><strong>${title}</strong><br><small>${desc}</small></span></button>`;
+  const go = (k, ic, title, val) => `<button class="picker-item ripple set-opt set-go" data-go="${k}">${icon(ic)}<span><strong>${title}</strong><br><small>${esc(val)}</small></span></button>`;
+  openSheet(`<h2 class="sheet-title">Ajustes</h2>
+    <h3 class="sheet-sub">Dictado por voz</h3>
+    <p class="sheet-text">Si lo que dictás menciona una fecha, ANote te propone un recordatorio. Nunca lo crea solo: siempre lo confirmás, lo editás o lo quitás.</p>
+    <div class="picker-list">
+      ${opt('always', 'Siempre que se mencione una fecha', 'Por ejemplo: «Pagar la luz el viernes» o «Llamar a Juan mañana a las 18». Es la opción por defecto.')}
+      ${opt('keyword', 'Solo si empiezo con «recordame…»', 'También «recordatorio…» o «acordate de…». Por ejemplo: «Recordame pagar la luz el viernes». La palabra clave no queda en la nota.')}
+    </div>
+    <label class="field set-hour"><span>Hora por defecto (cuando decís el día sin la hora)</span><input type="time" id="set-vhour" value="${esc(vp.hour)}"></label>
+    <h3 class="sheet-sub">Otros ajustes</h3>
+    <div class="picker-list">
+      ${go('trash', 'history', 'Plazo de la papelera', trash)}
+      ${go('autotitle', 'title', 'Título automático', st.autoTitleOn ? 'Activado' : 'Desactivado')}
+      ${go('copymode', 'copy', 'Copiar celdas de tablas', COPY_MODE_LABEL[copyModeDefault()].replace(/^./, (c) => c.toUpperCase()))}
+    </div>
+    <div class="sheet-actions"><span class="spacer"></span><button class="filled-btn ripple" id="set-close">Listo</button></div>`, (body) => {
+    const save = (patch) => { state.repo.saveSettings(patch); Object.assign(state.org.settings, patch); };
+    body.querySelectorAll('[data-vrem]').forEach((b) => b.addEventListener('click', () => {
+      const mode = b.dataset.vrem;
+      save({ voiceReminder: mode });
+      body.querySelectorAll('[data-vrem] .radio').forEach((x) => x.classList.toggle('on', x.closest('[data-vrem]') === b));
+      snackbar(mode === 'keyword' ? 'Recordatorio solo si empezás con «recordame…»' : 'Recordatorio siempre que se mencione una fecha');
+    }));
+    const hour = body.querySelector('#set-vhour');
+    hour.addEventListener('change', () => {
+      const v = hour.value;
+      if (!/^\d{1,2}:\d{2}$/.test(v)) { hour.value = voicePrefs().hour; snackbar('Elegí una hora'); return; }
+      save({ voiceDefaultHour: v });
+      snackbar(`Hora por defecto: ${v}`);
+    });
+    const open = { trash: showTrashSettings, autotitle: showAutoTitleSettings, copymode: showCopyModeSettings };
+    body.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => {
+      closeOverlays();
+      setTimeout(() => open[b.dataset.go](), 150);
+    }));
+    body.querySelector('#set-close').addEventListener('click', closeOverlays);
+  });
+}
 
 /* ---------- Papelera: plazo y borrado automático ---------- */
 function showTrashSettings() {
@@ -5035,12 +5152,15 @@ const pad = (n) => String(n).padStart(2, '0');
 const dateValue = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const timeValue = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
-// Formulario: fecha, hora, repetición; para toda la nota o para la casilla del cursor
-function openReminderForm(noteId, existing = null) {
+// Formulario: fecha, hora, repetición; para toda la nota o para la casilla del cursor.
+// preset.at: fecha propuesta (dictado por voz, «Editar»).
+function openReminderForm(noteId, existing = null, preset = {}) {
   const casilla = existing?.itemId
     ? { id: existing.itemId, text: existing.itemText }
     : (state.current?.id === noteId && editor ? currentTaskItem(editor) : null);
-  const base = existing ? new Date(nextOccurrence(existing)) : (() => { const d = new Date(Date.now() + 3600000); d.setMinutes(0, 0, 0); return d; })();
+  const base = existing ? new Date(nextOccurrence(existing))
+    : preset.at ? new Date(preset.at)
+      : (() => { const d = new Date(Date.now() + 3600000); d.setMinutes(0, 0, 0); return d; })();
   const quick = [];
   const now = new Date();
   if (now.getHours() < 17) { const d = new Date(); d.setHours(18, 0, 0, 0); quick.push(['Hoy 18:00', d]); }

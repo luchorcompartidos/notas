@@ -9,7 +9,14 @@ const snackbar = (t, a, fn) => { log.push(['snack', t, a || '']); window.lastSna
 const clipboardWrite = async (t) => { log.push(['clip', t]); return true; };
 const markDirty = () => log.push(['dirty']);
 const setView = (v) => log.push(['view', v]);
-const state = { repo: { create: () => 'n1', setMeta() {} }, filter: { kind: 'notes' }, current: null };
+const state = { repo: { create: () => 'n1', setMeta() {} }, filter: { kind: 'notes' }, current: null, org: { settings: {} } };
+// Parte 2 (v0.6.1): recordatorios de mentira
+const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const formatWhen = (t) => { const d = new Date(t); return `${d.getDate()}/${d.getMonth() + 1} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const orgId = () => 'r1';
+const currentTaskItem = () => window.fakeCasilla || null;
+async function saveReminder(r) { log.push(['saveReminder', r]); }
+function openReminderForm(noteId, existing, preset) { log.push(['form', noteId, preset?.at ?? null]); }
 let editor = null;
 function fakeEditor() {
   return {
