@@ -828,10 +828,13 @@ function paintEditorChrome() {
   chips.innerHTML = (fs.length ? `<button class="chip ripple" id="chip-folders">${icon('folder')}<span>${fs.length === 1 ? esc(folderPath(fs[0])) : `En ${fs.length} carpetas`}</span></button>` : '')
     + ls.map((id) => { const l = labelById(id); return `<button class="chip ripple" data-label-chip="1"><i class="dot" style="background:${esc(l.color || '#757575')}"></i><span>${esc(l.name)}</span></button>`; }).join('')
     + (c.codeLang ? `<button class="chip chip-code ripple" id="chip-code" title="Modo código: tocá para cambiar el lenguaje, plegar o desplegar">&lt;/&gt; ${esc(nombreLenguaje(c.codeLang))}</button>` : '')
-    + errChipHtml(c);
-  chips.hidden = !fs.length && !ls.length && !c.codeLang;
+    + errChipHtml(c)
+    + (readOnly && editor && modosDe(editor).nros
+      ? `<button class="chip ripple${modosDe(editor).sinCortar ? ' chip-on' : ''}" id="chip-nowrap" aria-pressed="${modosDe(editor).sinCortar}" title="Renglones sin cortar: cada renglón en una sola línea">${icon('noWrap')}<span>Sin cortar</span></button>` : '');
+  chips.hidden = !chips.innerHTML;
   chips.querySelector('#chip-code')?.addEventListener('click', (e) => openCodeMenu(e.currentTarget));
   chips.querySelector('#chip-err')?.addEventListener('click', (e) => openErrMenu(e.currentTarget));
+  chips.querySelector('#chip-nowrap')?.addEventListener('click', () => toggleNoWrap(c));
   chips.querySelector('#chip-folders')?.addEventListener('click', () => showOccurrences(c.id));
   chips.querySelectorAll('[data-label-chip]').forEach((b) => b.addEventListener('click', () => openPicker([c.id], 'labels')));
 
@@ -918,8 +921,8 @@ async function openNote(id, { push = true, isNew = false, meta = {} } = {}) {
     updateToolbar(editor);
   };
   c.ajustes.observe(c.ajustesObserver);
-  setModos(editor, { lang: c.codeLang, nros: !!noteById(id)?.lineNumbers, errores: errMarksOn() });
-  if (c.codeLang) paintEditorChrome();
+  setModos(editor, { lang: c.codeLang, nros: !!noteById(id)?.lineNumbers, sinCortar: !!noteById(id)?.noWrap, errores: errMarksOn() });
+  if (c.codeLang || noteById(id)?.lineNumbers) { paintEditorChrome(); updateToolbar(editor); }
   $('#link-previews').dataset.urls = '';
   scheduleLinkPreviews(400);
   setTimeout(() => migrateInlineImages(id), 1500);
@@ -1029,6 +1032,13 @@ function updateToolbar(ed) {
   if (c && c.codeLang && ed === editor && errKey(ed) !== c.errKey) paintEditorChrome();
   document.querySelectorAll('#toolbar [data-cmd]').forEach((b) => {
     const cmd = b.dataset.cmd;
+    if (cmd === 'nowrap') {  // v0.7.3: solo con la numeración
+      const m = modosDe(ed);
+      b.hidden = !m.nros;
+      b.classList.toggle('active', !!m.sinCortar);
+      b.setAttribute('aria-pressed', m.sinCortar ? 'true' : 'false');
+      return;
+    }
     b.classList.toggle('active', isActive(ed, cmd));
     if (cmd === 'undo') b.disabled = !ed.can().undo();
     if (cmd === 'redo') b.disabled = !ed.can().redo();
@@ -2884,6 +2894,7 @@ function bindEditorUi() {
       if (b.dataset.cmd === 'image') { $('#file-image').click(); return; }
       if (b.dataset.cmd === 'voice') { startVoice(); return; }
       if (b.dataset.cmd === 'table') { openTableUi(); return; }
+      if (b.dataset.cmd === 'nowrap') { toggleNoWrap(state.current); return; }
       runCommand(editor, b.dataset.cmd);
     });
   });
@@ -2992,6 +3003,23 @@ function toggleLineNumbers(c) {
   if (n) n.lineNumbers = on;
   state.repo.setMeta(c.id, { lineNumbers: on });
   snackbar(on ? 'Renglones numerados (solo para vos, en esta nota)' : 'Numeración de renglones desactivada');
+  paintEditorChrome();
+  updateToolbar(editor);
+}
+
+// Renglones sin cortar (v0.7.3): con la numeración, cada renglón en una sola línea; se desliza a los costados y los
+// números quedan fijos. Botón en la barra (solo con la numeración) o chip en las notas de solo lectura. Por nota y
+// personal, como la numeración (users/{uid}/meta: noWrap).
+function toggleNoWrap(c) {
+  if (!editor || !c || state.current !== c || !modosDe(editor).nros) return;
+  const on = !modosDe(editor).sinCortar;
+  setModos(editor, { sinCortar: on });
+  const n = noteById(c.id);
+  if (n) n.noWrap = on;
+  state.repo.setMeta(c.id, { noWrap: on });
+  snackbar(on ? 'Renglones sin cortar: deslizá hacia los costados para leerlos' : 'Renglones cortados al ancho de la pantalla');
+  paintEditorChrome();
+  updateToolbar(editor);
 }
 
 // Modo código: letra de ancho fijo, sin corrector y con resaltado. Es de la nota: lo ven todos los que la comparten.

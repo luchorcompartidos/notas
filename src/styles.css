@@ -240,6 +240,35 @@ svg { fill: currentColor; display: block; }
 }
 .ProseMirror .pleg-pill::before { content: "⋯"; }
 @media (pointer: coarse) { .ProseMirror .pleg-flecha::before { width: 18px; font-size: 15px; } }
+/* Renglones sin cortar (v0.7.3, con la numeración): #editor se desliza a los costados (clase pm-scroll-h) y la nota toma
+   el ancho del renglón más largo. Números fijos a la izquierda: sticky en los renglones de primer nivel (con fondo, así
+   el texto pasa por debajo); los de las listas, la línea separadora y las flechas de plegar siguen a --sx (lo que se
+   deslizó). El relleno izquierdo de #editor pasa a la columna de los números (--pad0, lo pone el editor). Con la clase
+   «desplazado» (no se está al principio), la columna se tiñe, los números toman el color principal, la línea se engrosa
+   y hay una sombra sobre el texto: marca que hay texto oculto a la izquierda. */
+.pm-scroll-h { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; padding-left: 0 !important; }
+.ProseMirror.sin-cortar {
+  white-space: pre !important; overflow-wrap: normal; word-break: normal;
+  width: max-content; min-width: 100%; box-sizing: border-box; padding-right: 24px;
+  --gut: calc(var(--nro-dig, 2) * 7.5px + 16px); --gut-bg: var(--note-bg, var(--surface));
+  --gutT: calc(var(--gut) + var(--pad0, 0px)); padding-left: var(--gutT);
+}
+.ProseMirror.sin-cortar.modo-codigo { --gut: calc(var(--nro-dig, 2) * 7.5px + 30px); padding-left: var(--gutT); }
+.ProseMirror.sin-cortar [data-nro]:not(.is-editor-empty)::before, .ProseMirror.sin-cortar .nro-br {
+  left: var(--sx, 0px); z-index: 2; width: var(--gutT); box-sizing: border-box;
+  padding-right: calc(var(--gut) - var(--nro-dig, 2) * 7.5px - 4px); background: var(--gut-bg);
+}
+.ProseMirror.sin-cortar > [data-nro]:not(.is-editor-empty)::before, .ProseMirror.sin-cortar > [data-nro] > .nro-br {
+  position: sticky; left: 0; display: inline-block; vertical-align: top; margin-left: calc(-1 * var(--gutT));
+}
+.ProseMirror.sin-cortar.con-nros::after { left: calc(var(--pad0, 0px) + var(--nro-dig, 2) * 7.5px + 9px + var(--sx, 0px)); z-index: 3; }
+.ProseMirror.modo-codigo.con-nros.sin-cortar .pleg-flecha::before { left: calc(var(--pad0, 0px) + var(--nro-dig, 2) * 7.5px + 11px + var(--sx, 0px)); z-index: 3; }
+.desplazado > .ProseMirror.sin-cortar { --gut-bg: var(--primary-container); }
+.desplazado > .ProseMirror.sin-cortar [data-nro]:not(.is-editor-empty)::before, .desplazado > .ProseMirror.sin-cortar .nro-br {
+  color: var(--on-primary-container); opacity: 1; box-shadow: 5px 0 6px -3px rgba(0, 0, 0, .28);
+}
+.desplazado > .ProseMirror.sin-cortar.con-nros::after { border-left: 2px solid var(--primary); }
+.desplazado > .ProseMirror.sin-cortar .con-error[data-nro]::before { color: #B3261E; }
 .ProseMirror .err-marca { text-decoration: underline wavy #D93025; text-decoration-skip-ink: none; text-underline-offset: 3px; }
 .ProseMirror.con-nros .con-error[data-nro]::before, .ProseMirror.con-nros .con-error .nro-br { color: #D93025; opacity: 1; font-weight: 700; }
 [data-scheme="dark"] .ProseMirror .err-marca { text-decoration-color: #F85149; }

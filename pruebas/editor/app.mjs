@@ -6,8 +6,8 @@ window.plegar = (todo) => plegar(ed, todo);
 window.pliegueDe = () => pliegueDe(ed);
 window.erroresDe = () => erroresDe(ed).lista.map(({ msg, nro }) => `${nro}: ${msg}`);
 window.irAError = (i) => irAError(ed, i);
-window.setModos = (m) => setModos(ed, m);
-window.modosDe = () => { const { lang, nros, total } = modosDe(ed); return { lang, nros, total }; };
+window.setModos = (m) => setModos(ed, m);  // { lang, nros, sinCortar, errores }
+window.modosDe = () => { const { lang, nros, sinCortar, total } = modosDe(ed); return { lang, nros, sinCortar, total }; };
 // Pone el contenido y la selección: «|» marca el cursor; «[» y «]» una selección.
 window.setDoc = (html) => {
   const M = '\u2603';

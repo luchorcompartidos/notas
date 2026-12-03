@@ -1508,9 +1508,8 @@ export function createEditor(element, { ydoc, onUpdate, onState, onCreate, remin
     ],
     editorProps: {
       // spellcheck, autocapitalize y autocorrect los pone ModosNota (cambian en el modo código).
-      // Deja margen abajo para que el cursor no quede tapado por la barra de formato.
-      scrollMargin: { top: 24, bottom: 120, left: 0, right: 0 },
-      scrollThreshold: { top: 24, bottom: 120, left: 0, right: 0 },
+      // scrollMargin/scrollThreshold los pone ModosNota (v0.7.3): margen abajo para que la barra de formato no tape el
+      // cursor y, con «renglones sin cortar», a la izquierda el ancho de los números (que quedan fijos encima del texto).
     },
     // remote = el cambio llegó de otro dispositivo (no hace falta volver a guardar el resumen)
     onUpdate: ({ editor, transaction }) => onUpdate(editor, !!transaction.getMeta(ySyncPluginKey)?.isChangeOrigin),
@@ -2019,6 +2018,69 @@ export function irAError(editor, i) {
   view.focus();
 }
 
+/* ---------- Renglones sin cortar (v0.7.3) ---------- */
+// Con la numeración, cada renglón puede ir en una sola línea aunque sea más ancho que la pantalla: se desliza hacia los
+// costados. El que se desliza es el contenedor del editor (#editor); la nota (.ProseMirror) toma el ancho del renglón más
+// largo, así todos los renglones miden lo mismo y los números (position: sticky) quedan fijos a la izquierda en todos.
+// Lo que no puede ser sticky (números dentro de listas, la línea separadora, las flechas de plegar) usa la variable CSS
+// --sx (cuánto se deslizó), que se pone en #editor; la clase «desplazado» marca que no se está al principio.
+function desplazamientoLateral(view) {
+  let on = false; let raf = 0;
+  const cont = () => view.dom.parentElement;
+  const alDeslizar = () => {
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      const el = cont();
+      if (!el || !on) return;
+      const x = el.scrollLeft;
+      el.style.setProperty('--sx', `${x}px`);
+      el.classList.toggle('desplazado', x > 1);
+    });
+  };
+  const apagar = (el) => {
+    el.removeEventListener('scroll', alDeslizar);
+    el.classList.remove('pm-scroll-h', 'desplazado');
+    el.style.removeProperty('--sx');
+    el.style.removeProperty('--pad0');
+    el.style.removeProperty('scroll-padding-left');
+    el.scrollLeft = 0;
+  };
+  return {
+    update() {
+      const m = modosKey.getState(view.state);
+      const quiere = !!(m?.nros && m.sinCortar);
+      const el = cont();
+      if (!el || quiere === on) return;
+      on = quiere;
+      if (on) {
+        // El relleno izquierdo del contenedor pasa a la columna de los números (--pad0): si no, el texto que se desliza
+        // se vería en esa franja, a la izquierda de los números.
+        el.style.setProperty('--pad0', getComputedStyle(el).paddingLeft || '0px');  // antes de la clase (que lo pone en 0)
+        el.classList.add('pm-scroll-h');
+        el.addEventListener('scroll', alDeslizar, { passive: true });
+        el.style.setProperty('scroll-padding-left', `${parseFloat(getComputedStyle(view.dom).paddingLeft) || 0}px`);
+        alDeslizar();
+      } else apagar(el);
+    },
+    destroy() { cancelAnimationFrame(raf); const el = cont(); if (el && on) apagar(el); },
+  };
+}
+
+// Márgenes para llevar el cursor a la vista: abajo, la barra de formato; con «renglones sin cortar», a la izquierda el
+// ancho de los números (si no, el cursor quedaría tapado por ellos) y un poco a la derecha. ProseMirror copia las props
+// de un plugin al crearlo: por eso se definen después, con un getter.
+function margenesDeScroll(plugin, ref) {
+  const margen = () => {
+    const v = ref.view;
+    const m = v && modosKey.getState(v.state);
+    const izq = m?.nros && m.sinCortar ? (parseFloat(getComputedStyle(v.dom).paddingLeft) || 0) + 8 : 0;
+    return { top: 24, bottom: 120, left: izq, right: izq ? 24 : 0 };
+  };
+  Object.defineProperty(plugin.props, 'scrollMargin', { get: margen, enumerable: true });
+  Object.defineProperty(plugin.props, 'scrollThreshold', { get: margen, enumerable: true });
+}
+
 const ModosNota = Extension.create({
   name: 'modosNota',
   priority: 1000,  // antes que las listas, las tablas y el Enter común
@@ -2034,31 +2096,35 @@ const ModosNota = Extension.create({
         w.dispatch(w.state.tr.setMeta(modosKey, {}).setMeta('addToHistory', false));
       }, v.state.doc.content.size > GRANDE ? 300 : 30);
     };
-    return [new Plugin({
+    const plugin = new Plugin({
       key: modosKey,
       state: {
-        init: () => ({ lang: '', nros: false, total: 0, deco: DecorationSet.empty, pend: false, info: null }),
+        init: () => ({ lang: '', nros: false, sinCortar: false, total: 0, deco: DecorationSet.empty, pend: false, info: null }),
         apply: (tr, v, _old, state) => {
           const meta = tr.getMeta(modosKey);
           if (!meta && !tr.docChanged) return v;
-          if (meta && 'errores' in meta && !('lang' in meta) && !('nros' in meta) && !tr.docChanged) return v;
+          // v0.7.3: «renglones sin cortar» (solo con la numeración) no cambia las decoraciones.
+          const sinCortar = meta && 'sinCortar' in meta ? !!meta.sinCortar : v.sinCortar;
+          // (ojo: la meta vacía {} es la que recalcula el resaltado diferido; esa no se corta acá)
+          if (meta && ('errores' in meta || 'sinCortar' in meta) && !('lang' in meta) && !('nros' in meta) && !tr.docChanged) return sinCortar === v.sinCortar ? v : { ...v, sinCortar };
           let { lang, nros } = v;
           if (meta && 'lang' in meta) lang = meta.lang || '';
           if (meta && 'nros' in meta) nros = !!meta.nros;
-          if (!lang && !nros) return { lang, nros, total: 0, deco: DecorationSet.empty, pend: false, info: null };
+          if (!lang && !nros) return { lang, nros, sinCortar, total: 0, deco: DecorationSet.empty, pend: false, info: null };
           // Mientras el teclado está componiendo una palabra (Android) o en notas muy largas, el resaltado se corre
           // con el texto y se vuelve a calcular al terminar (cambiarlo en medio de la composición confunde al teclado).
           if (!meta && lang && (ref.view?.composing || state.doc.content.size > GRANDE)) {
             return { ...v, deco: v.deco.map(tr.mapping, tr.doc), pend: true };
           }
-          return calcularModos(state.doc, lang, nros);
+          return { ...calcularModos(state.doc, lang, nros), sinCortar };
         },
       },
       view: (view) => {
         ref.view = view;
+        const lateral = desplazamientoLateral(view);
         return {
-          update: (v) => { if (modosKey.getState(v.state)?.pend) programar(); },
-          destroy: () => { clearTimeout(ref.timer); ref.view = null; },
+          update: (v) => { if (modosKey.getState(v.state)?.pend) programar(); lateral.update(); },
+          destroy: () => { clearTimeout(ref.timer); ref.view = null; lateral.destroy(); },
         };
       },
       props: {
@@ -2069,7 +2135,7 @@ const ModosNota = Extension.create({
             ? { spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', translate: 'no', class: `modo-codigo lang-${m.lang}` }
             : { spellcheck: 'true', autocapitalize: 'sentences', autocorrect: 'on' };
           if (m.nros) {
-            a.class = `${a.class || ''} con-nros`.trim();
+            a.class = `${a.class || ''} con-nros${m.sinCortar ? ' sin-cortar' : ''}`.trim();
             a.style = `--nro-dig:${Math.max(2, String(m.total || 1).length)}`;
           }
           return a;
@@ -2091,7 +2157,9 @@ const ModosNota = Extension.create({
           return true;
         },
       },
-    }), pluginPlegado(), pluginErrores()];
+    });
+    margenesDeScroll(plugin, ref);
+    return [plugin, pluginPlegado(), pluginErrores()];
   },
   addKeyboardShortcuts() {
     return { Enter: () => enterConSangria(this.editor) };
@@ -2104,7 +2172,7 @@ export function setModos(editor, patch) {
   adaptarPlugins(editor);
   editor.view.dispatch(editor.state.tr.setMeta(modosKey, patch).setMeta('addToHistory', false));
 }
-export const modosDe = (editor) => (editor && !editor.isDestroyed && modosKey.getState(editor.state)) || { lang: '', nros: false, total: 0 };
+export const modosDe = (editor) => (editor && !editor.isDestroyed && modosKey.getState(editor.state)) || { lang: '', nros: false, sinCortar: false, total: 0 };
 
 // Botones ⇤ / ⇥ de la barra (v0.7.1, siempre visibles): en una lista (viñetas, numerada o casillas) bajan o suben el
 // renglón de nivel, como Tab y Shift + Tab (⇤ en el primer nivel saca la viñeta). Si no se puede (el primer renglón de
