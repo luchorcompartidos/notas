@@ -891,3 +891,24 @@ body:has(#view-editor.active) .snackbar { bottom: calc(var(--toolbar-h) + 12px +
 .set-opt .radio { margin-top: 2px; flex: 0 0 auto; }
 .set-go svg { margin-top: 2px; }
 .set-hour { margin-top: 8px; }
+/* Dictado por voz, Parte 3 (v0.6.2): audio original — pregunta en el panel y reproductor en la nota */
+.voz-aud { margin: 4px 0 8px; }
+.voz-aud .voz-rem-box svg { margin-top: 2px; }
+.voz-aud-play { display: block; width: 100%; height: 40px; margin: 8px 0 0; }
+.voz-aud .sheet-actions button:disabled { opacity: .45; }
+.voz[data-state="done"] .voz-mic { opacity: .7; }
+.voz[data-state="done"] .voz-mic::before { display: none; }
+.set-audio { font-size: 13.5px; margin: 10px 0 4px; }
+.ProseMirror .nota-audio {
+  display: flex; align-items: center; gap: 10px; margin: 8px 0; padding: 8px 6px 8px 12px; border-radius: 16px;
+  background: var(--surface-container-high); color: var(--on-surface); user-select: none; -webkit-user-select: none;
+}
+.ProseMirror .nota-audio.ProseMirror-selectednode { outline: 3px solid var(--primary); outline-offset: 2px; }
+.nota-audio-ic { flex: 0 0 auto; display: flex; color: var(--primary); }
+.nota-audio-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.nota-audio-label { font-size: 12.5px; color: var(--on-surface-variant); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nota-audio audio { display: block; width: 100%; height: 36px; }
+.nota-audio-del { flex: 0 0 auto; width: 40px; height: 40px; border: 0; border-radius: 50%; background: none; color: var(--on-surface-variant); display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.nota-audio-del:active { background: var(--surface-container-highest, rgba(0,0,0,.08)); }
+.nota-audio.nota-audio-loading audio { opacity: .5; }
+.nota-audio.nota-audio-missing audio { display: none; }

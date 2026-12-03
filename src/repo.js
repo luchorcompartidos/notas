@@ -10,7 +10,8 @@
  *   users/{uid}/settings/prefs → preferencias (plazo de la papelera, orden, título automático, dictado por voz)
  *   users/{uid}/reminders/* → recordatorios (por nota o por casilla), de cada usuario
  *   invites/{noteId}_{email} → invitaciones para compartir una nota (rol: edit | view)
- *   notes/{id}/images/*   → imágenes de la nota, guardadas aparte (la nota solo lleva "img:<nota>/<imagen>")
+ *   notes/{id}/images/*   → imágenes de la nota, guardadas aparte (la nota solo lleva "img:<nota>/<imagen>"); desde la
+ *                           v0.6.2 también el audio del dictado, en partes ("aud:<nota>/<parte1>.<parte2>…")
  *   notes/{id}/versions/* → historial de versiones (estado completo de Yjs cada tanto)
  * LocalRepo (sin cuenta): todo en este dispositivo (IndexedDB).
  */
@@ -159,6 +160,38 @@ export class CloudRepo {
       const d = await getDoc(doc(this.db, 'notes', m[1], 'images', m[2]));
       const data = d.data()?.data || null;
       if (data) kv.set(key, data);
+      return data;
+    } catch { return null; }
+  }
+
+  /* ---------- Audio original del dictado (v0.6.2) ----------
+   * Va en la misma subcolección de las imágenes (así no cambian las reglas de Firestore), partido en documentos de
+   * ~700 000 caracteres (el límite de Firestore es 1 MB por documento). La nota lleva "aud:<nota>/<id1>.<id2>…". */
+  async saveAudio(noteId, dataUrl) {
+    const PART = 700000;
+    const ids = [];
+    const writes = [];
+    for (let i = 0, n = Math.ceil(dataUrl.length / PART); i < n; i++) {
+      const ref = doc(collection(this.db, 'notes', noteId, 'images'));
+      ids.push(ref.id);
+      writes.push([ref, { data: dataUrl.slice(i * PART, (i + 1) * PART), kind: 'audio', part: i, parts: n, by: this.uid, at: Date.now() }]);
+    }
+    const key = `aud:${noteId}/${ids.join('.')}`;
+    await kv.set(key, dataUrl);
+    writes.forEach(([ref, d]) => this.track(setDoc(ref, d)));
+    return key;
+  }
+
+  async getAudio(key) {
+    const m = /^aud:([^/]+)\/(.+)$/.exec(key || '');
+    if (!m) return null;
+    const cached = await kv.get(key);
+    if (cached) return cached;
+    try {
+      const parts = await Promise.all(m[2].split('.').map((id) => getDoc(doc(this.db, 'notes', m[1], 'images', id))));
+      const data = parts.map((d) => d.data()?.data || '').join('');
+      if (!data.startsWith('data:') || parts.some((d) => !d.exists())) return null;
+      kv.set(key, data);
       return data;
     } catch { return null; }
   }
@@ -412,6 +445,9 @@ export class LocalRepo {
   // Sin cuenta, las imágenes quedan dentro de la nota (en este dispositivo no hay límite de tamaño)
   async saveImage(_noteId, dataUrl) { return dataUrl; }
   async getImage() { return null; }
+  // Audio del dictado (v0.6.2): sin cuenta queda en este dispositivo (no va dentro de la nota: pesaría mucho).
+  async saveAudio(_noteId, dataUrl) { const key = `aud:local/${newId()}`; await kv.set(key, dataUrl); return key; }
+  async getAudio(key) { return (await kv.get(key)) || null; }
 
   async saveVersion(noteId, bytes, info) {
     const list = (await kv.get(`versiones:${noteId}`)) || [];

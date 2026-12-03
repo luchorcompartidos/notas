@@ -2,8 +2,10 @@
 <resources>
   <color name="notas_icon_bg">#6750A4</color>
   <string name="widget_nueva_nota">Nueva nota</string>
-  <string name="widget_descripcion">Crear una nota o una lista con casillas</string>
+  <string name="widget_descripcion">Crear una nota, dictarla o hacer una lista con casillas</string>
   <string name="atajo_nota">Nueva nota</string>
   <string name="atajo_lista">Nueva lista</string>
   <string name="atajo_buscar">Buscar</string>
+  <string name="atajo_dictar">Dictar nota</string>
+  <string name="atajo_dictar_largo">Dictar una nota nueva</string>
 </resources>

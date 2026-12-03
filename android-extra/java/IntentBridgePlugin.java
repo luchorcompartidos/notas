@@ -1,8 +1,14 @@
 package io.github.luchorcompartidos.notas;
 
+import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import android.util.Base64;
+
+import androidx.core.content.pm.ShortcutInfoCompat;
+import androidx.core.content.pm.ShortcutManagerCompat;
+import androidx.core.graphics.drawable.IconCompat;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -18,13 +24,16 @@ import java.util.ArrayList;
 /**
  * Lleva a la app web lo que llega por Intents de Android:
  *  - "Compartir con…" desde otras apps (texto, links e imágenes)
- *  - acciones del widget y de los accesos directos (nueva nota, nueva lista, buscar)
+ *  - acciones del widget y de los accesos directos (nueva nota, nueva lista, buscar y, desde la v0.6.2, dictar)
+ *  - agregarAccesoDictar(): pone el acceso directo «Dictar nota» en la pantalla de inicio (v0.6.2; en Android 5 a 7.1
+ *    es la única forma, porque el menú del ícono existe desde Android 7.1)
  */
 @CapacitorPlugin(name = "IntentBridge")
 public class IntentBridgePlugin extends Plugin {
     public static final String ACTION_NOTA = "io.github.luchorcompartidos.notas.NUEVA_NOTA";
     public static final String ACTION_LISTA = "io.github.luchorcompartidos.notas.NUEVA_LISTA";
     public static final String ACTION_BUSCAR = "io.github.luchorcompartidos.notas.BUSCAR";
+    public static final String ACTION_DICTAR = "io.github.luchorcompartidos.notas.DICTAR";
     private static final int MAX_BYTES = 15 * 1024 * 1024;
 
     private JSObject pending = null;
@@ -32,6 +41,7 @@ public class IntentBridgePlugin extends Plugin {
     @Override
     public void load() {
         handle(getActivity().getIntent(), false);
+        NotaRapidaWidget.actualizarTodos(getContext()); // que el widget ya puesto tome el botón nuevo (v0.6.2)
     }
 
     @Override
@@ -47,6 +57,7 @@ public class IntentBridgePlugin extends Plugin {
         if (ACTION_NOTA.equals(action)) data.put("kind", "note");
         else if (ACTION_LISTA.equals(action)) data.put("kind", "list");
         else if (ACTION_BUSCAR.equals(action)) data.put("kind", "search");
+        else if (ACTION_DICTAR.equals(action)) data.put("kind", "dictate");
         else if (Intent.ACTION_VIEW.equals(action) && intent.getData() != null) {
             Uri uri = intent.getData();
             String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase();
@@ -154,5 +165,37 @@ public class IntentBridgePlugin extends Plugin {
             pending = null;
         }
         call.resolve(r);
+    }
+
+    /** Acceso directo «Dictar nota» en la pantalla de inicio. Resuelve { ok } (false si el lanzador no lo admite). */
+    @PluginMethod
+    public void agregarAccesoDictar(PluginCall call) {
+        JSObject r = new JSObject();
+        try {
+            Context ctx = getContext();
+            if (!ShortcutManagerCompat.isRequestPinShortcutSupported(ctx)) {
+                r.put("ok", false);
+                call.resolve(r);
+                return;
+            }
+            Intent i = new Intent(ctx, MainActivity.class);
+            i.setAction(ACTION_DICTAR);
+            i.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            // Android 8+: ícono del micrófono; antes, el lanzador viejo puede no dibujar íconos vectoriales: el de la app.
+            IconCompat icono = Build.VERSION.SDK_INT >= 26
+                ? IconCompat.createWithResource(ctx, R.drawable.ic_atajo_dictar)
+                : IconCompat.createWithResource(ctx, R.mipmap.ic_launcher);
+            ShortcutInfoCompat atajo = new ShortcutInfoCompat.Builder(ctx, "dictar_inicio")
+                .setShortLabel(ctx.getString(R.string.atajo_dictar))
+                .setLongLabel(ctx.getString(R.string.atajo_dictar_largo))
+                .setIcon(icono)
+                .setIntent(i)
+                .build();
+            r.put("ok", ShortcutManagerCompat.requestPinShortcut(ctx, atajo, null));
+            r.put("android", Build.VERSION.SDK_INT);
+            call.resolve(r);
+        } catch (Exception e) {
+            call.reject("No se pudo agregar el acceso directo: " + e.getMessage());
+        }
     }
 }

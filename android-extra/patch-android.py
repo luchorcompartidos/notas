@@ -132,6 +132,11 @@ if 'android.speech.RecognitionService' not in m:
     else:
         m = m.replace('<application', '<queries>\n        ' + consulta + '\n    </queries>\n\n    <application', 1)
 assert 'RECORD_AUDIO' in m and 'android.speech.RecognitionService' in m, 'No se pudo preparar el manifest para el dictado por voz'
+# Acceso directo «Dictar nota» en la pantalla de inicio (v0.6.2): en Android 5 a 7.1 se pide con el aviso
+# INSTALL_SHORTCUT del lanzador (ShortcutManagerCompat), que necesita este permiso (normal: no se pregunta).
+if 'INSTALL_SHORTCUT' not in m:
+    m = m.replace('<application', '<uses-permission android:name="com.android.launcher.permission.INSTALL_SHORTCUT" />\n\n    <application', 1)
+assert 'INSTALL_SHORTCUT' in m, 'No se pudo agregar el permiso del acceso directo al manifest'
 assert 'FileProvider' in m, 'El manifest ya no trae el FileProvider de Capacitor (lo usa copiar imágenes)'
 
 open(m_path, 'w', encoding='utf-8').write(m)

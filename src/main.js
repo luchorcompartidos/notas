@@ -11,9 +11,10 @@ import {
   selState, cellAtDom, startSelection, endSelection, updateSelection, dragSelection, selectionInfo, selApplyAttrs, selCommonAttrs,
   selToggleMark, selClear, selCopy, selPaste, selDeleteLines, getCellClip,
   selMerge, selSplit, cellMergeInfo, mergeCursor, splitCursor,
+  isAudioSrc, formatDuration, insertAudioAfter, fixAudioDuration,
 } from './editor.js';
 import { colName, listText } from './seleccion.js';
-import { voiceSupport, startDictation, VOICE_MESSAGES } from './voz.js';
+import { voiceSupport, voiceAudioSupport, startDictation, VOICE_MESSAGES } from './voz.js';
 import { parseVoiceDate, splitKeyword } from './fechas-voz.js';
 import * as Y from 'yjs';
 import { generateHTML, generateJSON } from '@tiptap/core';
@@ -28,7 +29,7 @@ import {
   REPEATS, SNOOZE_MIN, nextOccurrence, formatWhen, initNativeReminders, ensureNativePermissions,
   syncNative, syncWeb, askWebNotifications, showWebNotification,
 } from './reminders.js';
-import { initNative, setStatusBar, haptic, minimizeApp, isNative, listenIntents, clipboardWrite, clipboardRead, hideKeyboard, clipboardWriteImage, saveImageToGallery } from './native.js';
+import { initNative, setStatusBar, haptic, minimizeApp, isNative, listenIntents, clipboardWrite, clipboardRead, hideKeyboard, clipboardWriteImage, saveImageToGallery, pinDictateShortcut } from './native.js';
 import { APP_VERSION, CHANGELOG_URL, getLatestRelease, isNewer, formatDate } from './version.js';
 import { applyTextDiff, pendingList, flushNote, lastVerified } from './sync.js';
 import { CloudRepo, LocalRepo, orgId } from './repo.js';
@@ -908,6 +909,12 @@ async function openNote(id, { push = true, isNew = false, meta = {} } = {}) {
 async function closeSession() {
   const c = state.current;
   if (!c) return;
+  // Dictado por voz, Parte 3: audios sin contestar → se pregunta antes de cerrar (con el editor todavía abierto).
+  if (voiceAudios.some((e) => e.noteId === c.id)) {
+    voiceRun?.cancel();
+    await askPendingVoiceAudios(c.id);
+    if (state.current !== c) return;
+  }
   clearTimeout(summaryTimer);
   let empty = c.isNew && !editor && !$('#note-title').value.trim();
   if (editor) {
@@ -1906,12 +1913,15 @@ function pickPhotoNote() {
     ${photoNoteOptions()}`, bindPhotoOptions);
 }
 
-/* ---------- Dictado por voz (v0.6.0, Parte 1: dictado → nota; v0.6.1, Parte 2: fecha → recordatorio) ---------- */
+/* ---------- Dictado por voz (v0.6.0, Parte 1: dictado → nota; v0.6.1, Parte 2: fecha → recordatorio; v0.6.2, Parte 3: audio) ---------- */
 // Micrófono en la pantalla principal (nota nueva con lo dictado; también en ⋮ Menú) y en la barra de la nota (dicta en
 // el cursor; si el texto no tenía el foco, al final). Panel con el texto en vivo; al hacer una pausa (o con «Listo»)
 // el texto queda en la nota en una sola transacción, con «Deshacer». Reconocimiento: voz.js (plugin Voz / navegador).
 // Parte 2: si lo dictado menciona una fecha (opción A, por defecto) o empieza con «recordame…» (opción B), el panel
 // propone el recordatorio con «Quitar / Editar / Confirmar»; nunca se crea solo. Fechas: fechas-voz.js. Ajustes → Dictado.
+// Parte 3 (v0.6.2): donde se puede, se graba el audio original de cada toma y siempre se pregunta si guardarlo en la
+// nota: en el mismo panel, después de la toma, y si se cierra sin contestar, al salir de la nota. Queda como un
+// reproductor debajo del renglón dictado (nodo «image» con src "aud:…", ver editor.js) y se guarda aparte (repo.saveAudio).
 const VOICE_DEFAULT_HOUR = '09:00';
 function voicePrefs() {
   const s = state.org.settings || {};
@@ -1933,6 +1943,81 @@ let voiceInfo = { ok: false, reason: 'todavía se está revisando si este equipo
 let voiceRun = null; // dictado en curso: { stop, cancel }
 let voiceCursor = null; // dónde terminó el último dictado: { noteId, at } (para seguir en el mismo renglón)
 voiceSupport().then((s) => { voiceInfo = s; paintVoiceButtons(); });
+
+/* --- Audio original del dictado (Parte 3) --- */
+// Audios grabados que todavía no se guardaron ni se descartaron: { noteId, pos, data: { dataUrl, mime, ms } | null,
+// ready (promesa), at, answered }. pos = fin del texto dictado; se corre con cada cambio de la nota.
+const voiceAudios = [];
+const mappedEditors = new WeakSet();
+function trackVoiceAudio(noteId, audioPromise) {
+  if (!audioPromise || !editor) return null;
+  const entry = { noteId, pos: editor.state.selection.to, data: null, at: Date.now(), answered: false };
+  if (!mappedEditors.has(editor)) {
+    mappedEditors.add(editor);
+    const ed = editor;
+    ed.on('transaction', ({ transaction }) => {
+      if (!transaction.docChanged) return;
+      voiceAudios.forEach((e) => { if (e.noteId === state.current?.id && editor === ed) e.pos = transaction.mapping.map(e.pos); });
+    });
+  }
+  voiceAudios.push(entry);
+  entry.ready = Promise.resolve(audioPromise).catch(() => null).then((d) => {
+    if (!d?.dataUrl) { dropVoiceAudio(entry); return null; }
+    entry.data = d;
+    return d;
+  });
+  return entry;
+}
+function dropVoiceAudio(entry) {
+  entry.answered = true;
+  const i = voiceAudios.indexOf(entry);
+  if (i >= 0) voiceAudios.splice(i, 1);
+}
+// Guarda el audio aparte y lo agrega a la nota debajo del renglón dictado (con «Deshacer»).
+async function saveVoiceAudio(entry, { quiet = false } = {}) {
+  if (!entry?.data || entry.answered) return false;
+  entry.answered = true;
+  const fail = (msg) => { dropVoiceAudio(entry); if (!quiet) snackbar(msg); return false; };
+  if (state.current?.id !== entry.noteId || !editor || !editor.isEditable) return fail('La nota ya no está abierta: no se pudo guardar el audio');
+  if (entry.data.dataUrl.length > 12e6) return fail('El audio es demasiado largo para guardarlo en la nota');
+  let key;
+  try { key = await state.repo.saveAudio(entry.noteId, entry.data.dataUrl); } catch (e) { console.error('Audio', e); return fail('No se pudo guardar el audio'); }
+  if (state.current?.id !== entry.noteId || !editor) return fail('La nota ya no está abierta: no se pudo guardar el audio');
+  insertAudioAfter(editor, entry.pos, { src: key, ms: entry.data.ms, at: entry.at });
+  dropVoiceAudio(entry);
+  markDirty();
+  if (!quiet) snackbar('Audio guardado en la nota', 'Deshacer', () => editor?.chain().undo().run());
+  return true;
+}
+// El panel se cerró sin contestar: queda para preguntar al salir de la nota (o ya, con «Guardar» del aviso).
+function voiceAudioLater(entry) {
+  if (!entry || entry.answered || !voiceAudios.includes(entry)) return;
+  snackbar('El audio del dictado no se guardó: te lo pregunto al salir de la nota', 'Guardar', () => saveVoiceAudio(entry));
+}
+// Botón «Quitar el audio» del reproductor de la nota (editor.js).
+document.addEventListener('anote-audio-removed', () => snackbar('Audio quitado de la nota', 'Deshacer', () => editor?.chain().undo().run()));
+// Al salir de la nota: si quedaron audios sin contestar, se pregunta (antes de cerrar el editor).
+async function askPendingVoiceAudios(noteId) {
+  // Los que se están terminando de preparar (muy recién grabados): se esperan un momento.
+  const loading = voiceAudios.filter((e) => e.noteId === noteId && !e.data && !e.answered);
+  if (loading.length) await Promise.race([Promise.all(loading.map((e) => e.ready)), new Promise((r) => setTimeout(r, 2500))]);
+  const list = voiceAudios.filter((e) => e.noteId === noteId && e.data && !e.answered);
+  voiceAudios.filter((e) => e.noteId === noteId && !e.data).forEach(dropVoiceAudio);
+  if (!list.length) return;
+  if (!editor || !editor.isEditable) { list.forEach(dropVoiceAudio); return; }
+  const n = list.length;
+  const total = formatDuration(list.reduce((t, e) => t + (e.data.ms || 0), 0));
+  const r = await openDialog({
+    title: n === 1 ? '¿Guardar el audio original en la nota?' : `¿Guardar los ${n} audios originales en la nota?`,
+    text: `${n === 1 ? 'Grabaste un dictado' : `Grabaste ${n} dictados`} (${total}) y no elegiste si guardar el audio. Si no lo guardás, se descarta.`,
+    ok: 'Guardar en la nota', cancel: 'No guardar',
+  });
+  for (const e of list) {
+    if (r && state.current?.id === noteId && editor) await saveVoiceAudio(e, { quiet: true });
+    else dropVoiceAudio(e);
+  }
+  if (r) snackbar(n === 1 ? 'Audio guardado en la nota' : `${n} audios guardados en la nota`);
+}
 
 function paintVoiceButtons() {
   const fab = $('#fab-voice');
@@ -1972,6 +2057,7 @@ function startVoice({ newNote = false } = {}) {
   const goOn = voiceCursor?.noteId === noteId && sel.empty && sel.to === voiceCursor.at;
   const atEnd = !goOn && (newNote || !editor.isFocused);
   const where = newNote ? 'Queda en la nota nueva' : atEnd ? 'Se agrega al final de la nota' : 'Se agrega donde está el cursor';
+  const wantAudio = voiceAudioSupport().ok;
   haptic();
   openSheet(`<div class="voz" id="voz-box" data-state="starting">
     <div class="voz-head">
@@ -1990,6 +2076,15 @@ function startVoice({ newNote = false } = {}) {
       <button class="text-btn ripple" id="voz-retry" hidden>${icon('mic')}<span>Probar de nuevo</span></button>
       <button class="filled-btn ripple" id="voz-done">Listo</button>
     </div>
+    <div class="voz-aud" id="voz-aud" hidden>
+      <div class="voz-rem-box">${icon('mic')}<div class="voz-rem-text"><strong>¿Guardar el audio original en la nota?</strong><small id="voz-aud-info">Preparando el audio…</small></div></div>
+      <audio class="voz-aud-play" id="voz-aud-play" controls preload="metadata" hidden></audio>
+      <div class="sheet-actions">
+        <button class="text-btn ripple" id="voz-aud-no" disabled>No guardar</button>
+        <span class="spacer"></span>
+        <button class="filled-btn ripple" id="voz-aud-ok" disabled>Guardar en la nota</button>
+      </div>
+    </div>
     <div class="voz-rem" id="voz-rem" hidden>
       <div class="voz-rem-box">${icon('bell')}<div class="voz-rem-text"><strong id="voz-rem-when"></strong><small id="voz-rem-why"></small></div></div>
       <div class="sheet-actions">
@@ -2004,6 +2099,7 @@ function startVoice({ newNote = false } = {}) {
     const status = box.querySelector('#voz-status');
     const alive = () => box.isConnected && $('#sheet').classList.contains('open');
     let finished = false; let retrying = false; let run = null;
+    let audioEntry = null; let proposalAnswered = false;
     const STATES = { starting: 'Preparando el micrófono…', listening: 'Escuchando… hablá', speaking: 'Escuchando…', processing: 'Terminando…' };
 
     // Nota nueva que quedó vacía (se canceló o no se entendió nada): se cierra y se descarta, como siempre.
@@ -2044,9 +2140,10 @@ function startVoice({ newNote = false } = {}) {
       const edit = box.querySelector('#voz-rem-edit');
       if (!p.at) { ok.textContent = 'Elegir fecha'; edit.hidden = true; }
       const openForm = () => { closeOverlays(); setTimeout(() => openReminderForm(noteId, null, { at: p.at }), 150); };
-      box.querySelector('#voz-rem-no').addEventListener('click', () => closeOverlays());
-      edit.addEventListener('click', openForm);
+      box.querySelector('#voz-rem-no').addEventListener('click', () => { proposalAnswered = true; closeOverlays(); });
+      edit.addEventListener('click', () => { proposalAnswered = true; openForm(); });
       ok.addEventListener('click', async () => {
+        proposalAnswered = true;
         if (!p.at) { openForm(); return; }
         closeOverlays();
         if (p.at <= Date.now()) { setTimeout(() => openReminderForm(noteId, null, { at: p.at }), 150); return; }
@@ -2054,6 +2151,46 @@ function startVoice({ newNote = false } = {}) {
           id: orgId(), noteId, at: p.at, repeat: null, done: false, snoozedUntil: null,
           ...target, created: Date.now(),
         });
+      });
+    };
+    // Toma terminada sin propuesta: el panel queda abierto solo para la pregunta del audio.
+    const showDone = () => {
+      box.dataset.state = 'done';
+      status.textContent = newNote ? 'Nota dictada' : 'Texto dictado agregado';
+      box.querySelector('.voz-note').hidden = true;
+      box.querySelector('#voz-actions').hidden = true;
+      box.querySelector('#voz-mic').setAttribute('aria-label', 'Seguir dictando');
+    };
+    // Pregunta del audio original (Parte 3), arriba de la propuesta de recordatorio si la hay.
+    const offerAudio = (entry) => {
+      const row = box.querySelector('#voz-aud');
+      const info = box.querySelector('#voz-aud-info');
+      const play = box.querySelector('#voz-aud-play');
+      const yes = box.querySelector('#voz-aud-ok');
+      const no = box.querySelector('#voz-aud-no');
+      const closeIfDone = () => { if (box.dataset.state === 'done' && alive()) closeOverlays(); };
+      fixAudioDuration(play);
+      row.hidden = false;
+      entry.ready.then((d) => {
+        if (!alive() || entry.answered) return;
+        if (!d) { row.hidden = true; closeIfDone(); return; }
+        info.textContent = `Dura ${formatDuration(d.ms)}. Podés escucharlo acá. Si no elegís ahora, te lo pregunto al salir de la nota.`;
+        play.src = d.dataUrl;
+        play.hidden = false;
+        yes.disabled = false; no.disabled = false;
+      });
+      yes.addEventListener('click', async () => {
+        try { play.pause(); } catch { /* nada */ }
+        row.hidden = true;
+        await saveVoiceAudio(entry);
+        closeIfDone();
+      });
+      no.addEventListener('click', () => {
+        try { play.pause(); } catch { /* nada */ }
+        dropVoiceAudio(entry);
+        row.hidden = true;
+        snackbar('Audio descartado');
+        closeIfDone();
       });
     };
     const showError = (msg) => {
@@ -2076,26 +2213,32 @@ function startVoice({ newNote = false } = {}) {
         box.querySelector('.voz-interim').textContent = (final && interim ? ' ' : '') + interim;
         box.querySelector('.voz-hint').hidden = !!(final || interim);
       },
-      onEnd: ({ text, error, cancelled }) => {
+      onEnd: ({ text, error, cancelled, audio }) => {
         finished = true;
         if (voiceRun === run) voiceRun = null;
         if (cancelled) { leaveIfEmpty(); return; }
         const prep = text ? prepareDictation(text) : { text: '', proposal: null };
         if (text && !prep.text && !error) error = 'nomatch'; // solo dijo la palabra clave
         const ok = prep.text ? insert(prep.text) : false;
+        audioEntry = ok && wantAudio ? trackVoiceAudio(noteId, audio) : null;
+        // Panel ya cerrado: el audio se ofrece con un aviso cuando esté listo.
+        const later = () => audioEntry?.ready.then((d) => { if (d) voiceAudioLater(audioEntry); });
         if (error && !ok) {
           if (alive()) showError(VOICE_MESSAGES[error] || VOICE_MESSAGES.client);
           else { snackbar(VOICE_MESSAGES[error] || VOICE_MESSAGES.client); leaveIfEmpty(); }
           return;
         }
         if (ok && prep.proposal) {
-          if (alive()) { showProposal(prep.proposal); return; }
+          if (alive()) { showProposal(prep.proposal); if (audioEntry) offerAudio(audioEntry); return; }
           const at = prep.proposal.at;
           snackbar(at ? `¿Recordatorio ${formatWhen(at)}?` : '¿Agregar un recordatorio?', 'Elegir', () => openReminderForm(noteId, null, { at }));
-          return;
+          return; // el audio queda para preguntar al salir de la nota
         }
+        if (alive() && audioEntry) { showDone(); offerAudio(audioEntry); return; }
         if (alive()) closeOverlays();
+        else later();
       },
+      audio: wantAudio,
     });
     voiceRun = run;
 
@@ -2104,7 +2247,11 @@ function startVoice({ newNote = false } = {}) {
       if (alive()) return;
       clearInterval(watch);
       if (!finished) run.cancel();
-      else leaveIfEmpty();
+      else {
+        leaveIfEmpty();
+        // Se cerró sin contestar lo del audio (Atrás, tocar afuera): aviso con «Guardar»; si no, al salir de la nota.
+        if (audioEntry && !audioEntry.answered && !proposalAnswered) audioEntry.ready.then((d) => { if (d) voiceAudioLater(audioEntry); });
+      }
     }, 300);
     const retry = () => {
       retrying = true;
@@ -2117,7 +2264,7 @@ function startVoice({ newNote = false } = {}) {
       if (!finished) { run.stop(); status.textContent = STATES.processing; box.dataset.state = 'processing'; } else closeOverlays();
     });
     box.querySelector('#voz-mic').addEventListener('click', () => {
-      if (!finished) { run.stop(); status.textContent = STATES.processing; box.dataset.state = 'processing'; } else if (box.dataset.state !== 'proposal') retry();
+      if (!finished) { run.stop(); status.textContent = STATES.processing; box.dataset.state = 'processing'; } else if (box.dataset.state !== 'proposal') retry(); // también en «done»: seguir dictando
     });
   });
 }
@@ -3670,7 +3817,7 @@ async function checkUpdates() {
 
 /* ---------- Diálogo (Material) ---------- */
 let dialogResolve = null;
-function openDialog({ title, text = '', input = false, password = false, value = '', placeholder = '', colors = null, color = null, ok = 'Aceptar', danger = false }) {
+function openDialog({ title, text = '', input = false, password = false, value = '', placeholder = '', colors = null, color = null, ok = 'Aceptar', cancel = 'Cancelar', danger = false }) {
   if (dialogResolve) closeDialog(null);
   $('#dialog-title').textContent = title;
   $('#dialog-text').textContent = text;
@@ -3690,6 +3837,7 @@ function openDialog({ title, text = '', input = false, password = false, value =
     }));
   }
   $('#dialog-ok').textContent = ok;
+  $('#dialog-cancel').textContent = cancel;
   $('#dialog-ok').classList.toggle('danger', danger);
   $('#dialog').hidden = false;
   $('#scrim').classList.remove('clear');
@@ -4111,13 +4259,13 @@ function showHiddenManager() {
 /* ---------- Estadísticas e Info de la nota ---------- */
 const WORD_RE = /[\p{L}\p{N}]+(?:['’\-.][\p{L}\p{N}]+)*/gu;
 function docStats(doc, from = 0, to = doc.content.size) {
-  const st = { chars: 0, noSpaces: 0, words: 0, unique: 0, lines: 0, paragraphs: 0, sentences: 0, headings: 0, listItems: 0, tasks: 0, tasksDone: 0, images: 0, links: 0, longest: '' };
+  const st = { chars: 0, noSpaces: 0, words: 0, unique: 0, lines: 0, paragraphs: 0, sentences: 0, headings: 0, listItems: 0, tasks: 0, tasksDone: 0, images: 0, audios: 0, links: 0, longest: '' };
   const texts = [];
   const links = new Set();
   const uniq = new Set();
   doc.nodesBetween(from, to, (node, pos) => {
     const name = node.type.name;
-    if (name === 'image') st.images += 1;
+    if (name === 'image') { if (isAudioSrc(node.attrs.src)) st.audios += 1; else st.images += 1; }
     if (name === 'taskItem') { st.tasks += 1; if (node.attrs.checked) st.tasksDone += 1; }
     if (name === 'listItem' || name === 'taskItem') st.listItems += 1;
     if (node.isText) node.marks.forEach((m) => { if (m.type.name === 'link' && m.attrs.href) links.add(m.attrs.href); });
@@ -4198,6 +4346,7 @@ async function showNoteStats(noteId) {
       ${r2('Elementos de lista', 'listItems')}
       ${r2('Encabezados', 'headings')}
       ${r2('Imágenes', 'images')}
+      ${r2('Audios del dictado', 'audios')}
       ${r2('Links', 'links')}
       <tr class="stats-sec"><th colspan="3">Info</th></tr>
       ${info('Creada', n.created ? esc(formatDateTime(n.created)) : '—')}
@@ -4376,6 +4525,7 @@ $('#btn-select-close').addEventListener('click', clearSelection);
 function showSettings() {
   const st = state.org.settings;
   const vp = voicePrefs();
+  const aud = voiceAudioSupport();
   const trash = TRASH_OPTIONS.find(([d]) => d === st.trashDays)?.[1] || `${st.trashDays} días`;
   const opt = (k, title, desc) => `<button class="picker-item ripple set-opt" data-vrem="${k}"><span class="radio${vp.mode === k ? ' on' : ''}"></span><span><strong>${title}</strong><br><small>${desc}</small></span></button>`;
   const go = (k, ic, title, val) => `<button class="picker-item ripple set-opt set-go" data-go="${k}">${icon(ic)}<span><strong>${title}</strong><br><small>${esc(val)}</small></span></button>`;
@@ -4387,6 +4537,11 @@ function showSettings() {
       ${opt('keyword', 'Solo si empiezo con «recordame…»', 'También «recordatorio…» o «acordate de…». Por ejemplo: «Recordame pagar la luz el viernes». La palabra clave no queda en la nota.')}
     </div>
     <label class="field set-hour"><span>Hora por defecto (cuando decís el día sin la hora)</span><input type="time" id="set-vhour" value="${esc(vp.hour)}"></label>
+    <p class="sheet-text set-audio">${aud.ok
+      ? '<strong>Audio original:</strong> después de cada dictado te pregunto si querés guardar el audio en la nota (si no contestás, te lo pregunto al salir de la nota).'
+      : `<strong>Audio original:</strong> en este equipo no se puede guardar. ${esc(aud.reason)}`}</p>
+    ${isNative ? `<div class="picker-list"><button class="picker-item ripple set-opt set-go" id="set-pin">${icon('mic')}<span><strong>Agregar «Dictar nota» a la pantalla de inicio</strong><br><small>Un toque y empezás a dictar una nota nueva. También está al mantener apretado el ícono de ANote (Android 7.1 o más) y en el widget «Nota rápida».</small></span></button></div>`
+      : '<p class="sheet-text set-audio">Si instalaste ANote... como app desde el navegador, mantené apretado su ícono: aparece «Dictar nota».</p>'}
     <h3 class="sheet-sub">Otros ajustes</h3>
     <div class="picker-list">
       ${go('trash', 'history', 'Plazo de la papelera', trash)}
@@ -4407,6 +4562,13 @@ function showSettings() {
       if (!/^\d{1,2}:\d{2}$/.test(v)) { hour.value = voicePrefs().hour; snackbar('Elegí una hora'); return; }
       save({ voiceDefaultHour: v });
       snackbar(`Hora por defecto: ${v}`);
+    });
+    body.querySelector('#set-pin')?.addEventListener('click', async () => {
+      const r = await pinDictateShortcut();
+      if (r === 'ok') snackbar('Listo: si Android pregunta, confirmá para poner «Dictar nota» en la pantalla de inicio');
+      else if (r === 'old') snackbar('Actualizá el APK para agregar el acceso directo');
+      else if (r === 'unsupported') snackbar('El lanzador de este equipo no deja agregar accesos directos: usá el widget «Nota rápida»');
+      else snackbar('No se pudo agregar el acceso directo');
     });
     const open = { trash: showTrashSettings, autotitle: showAutoTitleSettings, copymode: showCopyModeSettings };
     body.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => {
@@ -5396,6 +5558,8 @@ async function runIntent(data) {
     await closeEditor();
   }
   if (data.kind === 'search') { setFilter({ kind: 'notes' }); openSearch(); return; }
+  // Acceso directo / widget «Dictar nota» (v0.6.2): nota nueva y a dictar.
+  if (data.kind === 'dictate') { setFilter({ kind: 'notes' }); voiceInfo = await voiceSupport(); paintVoiceButtons(); await newVoiceNote(); return; }
   if (data.kind === 'note' || data.kind === 'list') {
     const legacy = data.kind === 'list' ? LIST_HTML : null;
     const id = state.repo.create(legacy ? { legacy } : {});
@@ -5492,7 +5656,8 @@ async function renderLinkPreviews() {
 }
 
 /* ---------- Fase 5: imágenes aparte, historial, exportar/importar y notas bloqueadas ---------- */
-const resolveImage = (key) => state.repo?.getImage(key) || Promise.resolve(null);
+// También el audio del dictado ("aud:…", v0.6.2): el reproductor de la nota lo pide por acá.
+const resolveImage = (key) => (String(key || '').startsWith('aud:') ? state.repo?.getAudio?.(key) : state.repo?.getImage(key)) || Promise.resolve(null);
 
 // Guarda una imagen (ya comprimida) aparte de la nota y devuelve la referencia para el contenido
 async function storeImage(noteId, dataUrl) {
@@ -5507,7 +5672,7 @@ async function migrateInlineImages(noteId) {
   if (myRole(noteById(noteId)) === 'view') return;
   const srcs = new Set();
   editor.state.doc.descendants((node) => {
-    if (node.type.name === 'image' && node.attrs.src?.startsWith('data:') && node.attrs.src.length > 20000) srcs.add(node.attrs.src);
+    if (node.type.name === 'image' && node.attrs.src?.startsWith('data:image') && node.attrs.src.length > 20000) srcs.add(node.attrs.src);
   });
   for (const src of srcs) {
     const key = await storeImage(noteId, src);
@@ -5749,7 +5914,8 @@ async function htmlWithStoredImages(html, noteId) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   for (const img of doc.querySelectorAll('img')) {
     const src = img.getAttribute('src') || '';
-    if (!src.startsWith('data:')) { if (!/^(https?:|img:)/.test(src)) img.remove(); continue; }
+    if (!src.startsWith('data:')) { if (!/^(https?:|img:|aud:)/.test(src)) img.remove(); continue; }
+    if (src.startsWith('data:audio/')) { try { img.setAttribute('src', await state.repo.saveAudio(noteId, src)); } catch { img.remove(); } continue; }
     try { img.setAttribute('src', await storeImage(noteId, await compressDataUrl(src))); } catch { img.remove(); }
   }
   return doc.body.innerHTML;
@@ -5757,7 +5923,9 @@ async function htmlWithStoredImages(html, noteId) {
 
 async function jsonWithStoredImages(json, noteId) {
   const walk = async (n) => {
-    if (n.type === 'image' && n.attrs?.src?.startsWith('data:')) {
+    if (n.type === 'image' && n.attrs?.src?.startsWith('data:audio/')) {
+      try { n.attrs.src = await state.repo.saveAudio(noteId, n.attrs.src); } catch { n.attrs.src = ''; }
+    } else if (n.type === 'image' && n.attrs?.src?.startsWith('data:')) {
       try { n.attrs.src = await storeImage(noteId, await compressDataUrl(n.attrs.src)); } catch { n.attrs.src = ''; }
     }
     for (const c of n.content || []) await walk(c);

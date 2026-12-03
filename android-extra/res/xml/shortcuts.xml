@@ -5,6 +5,11 @@
     <intent android:action="io.github.luchorcompartidos.notas.NUEVA_NOTA"
         android:targetPackage="io.github.luchorcompartidos.notas" android:targetClass="io.github.luchorcompartidos.notas.MainActivity"/>
   </shortcut>
+  <shortcut android:shortcutId="dictar" android:enabled="true" android:icon="@drawable/ic_widget_mic"
+      android:shortcutShortLabel="@string/atajo_dictar" android:shortcutLongLabel="@string/atajo_dictar_largo">
+    <intent android:action="io.github.luchorcompartidos.notas.DICTAR"
+        android:targetPackage="io.github.luchorcompartidos.notas" android:targetClass="io.github.luchorcompartidos.notas.MainActivity"/>
+  </shortcut>
   <shortcut android:shortcutId="nueva_lista" android:enabled="true" android:icon="@drawable/ic_widget_list"
       android:shortcutShortLabel="@string/atajo_lista">
     <intent android:action="io.github.luchorcompartidos.notas.NUEVA_LISTA"

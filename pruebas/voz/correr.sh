@@ -1,5 +1,5 @@
 #!/bin/bash
-# Prueba del panel del dictado por voz (v0.6.0; propuesta de recordatorio, v0.6.1) en Chrome sin interfaz (puppeteer de /opt/npm-tools): toma el bloque
+# Prueba del panel del dictado por voz (v0.6.0; propuesta de recordatorio, v0.6.1; audio original, v0.6.2, con un micrófono de mentira de Chrome) en Chrome sin interfaz (puppeteer de /opt/npm-tools): toma el bloque
 # de src/main.js y src/voz.js tal cual (camino web), con dependencias de mentira y un reconocimiento de voz falso.
 # Uso: bash pruebas/voz/correr.sh   (desde la raíz del repo). La prueba de insertDictation (ProseMirror real) es aparte:
 # bash pruebas/tablas/correr.sh pruebas/voz/insertar.mjs. La del intérprete de fechas también:
@@ -23,7 +23,7 @@ JS
   sed -e '/^import /d' -e 's/^export //' src/voz.js
   sed -e '/^import /d' -e 's/^export //' src/fechas-voz.js
   python3 -c "import sys; s=open('src/main.js').read(); a=s.index('/* ---------- Dictado por voz (v0.6.0'); print(s[a:s.index('/* ---------- Tablas: selección de celdas sueltas', a)])"
-  echo 'window.t = { newVoiceNote, startVoice };'
+  echo 'window.t = { newVoiceNote, startVoice, askPendingVoiceAudios, voiceAudios: () => voiceAudios };'
 } > $T/site/app.js
 cat src/styles.css > $T/site/styles.css
 echo '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=400"><link rel="stylesheet" href="styles.css"><body><button id="fab"></button><button id="fab-voice" hidden></button><nav id="toolbar"><button data-cmd="voice"></button></nav><input id="note-title"><div id="view-editor"></div><div id="sheet" class="sheet"><div id="sheet-body"></div></div><script src="app.js"></script></body>' > $T/site/index.html

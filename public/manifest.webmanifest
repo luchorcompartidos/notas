@@ -38,6 +38,16 @@
       ]
     },
     {
+      "name": "Dictar nota",
+      "url": "./?accion=dictar",
+      "icons": [
+        {
+          "src": "icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
       "name": "Nueva lista",
       "url": "./?accion=lista",
       "icons": [

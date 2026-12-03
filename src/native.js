@@ -90,16 +90,28 @@ const IntentBridge = registerPlugin('IntentBridge');
 
 export function listenIntents(cb) {
   if (!isNative) {
-    // Web instalada: accesos directos del manifiesto (?accion=nota|lista|buscar)
+    // Web instalada: accesos directos del manifiesto (?accion=nota|lista|buscar|dictar)
     const a = new URLSearchParams(location.search).get('accion');
     if (a) {
       history.replaceState(null, '', location.pathname + location.hash);
-      cb({ kind: { nota: 'note', lista: 'list', buscar: 'search' }[a] || 'note' });
+      cb({ kind: { nota: 'note', lista: 'list', buscar: 'search', dictar: 'dictate' }[a] || 'note' });
     }
     return;
   }
   IntentBridge.addListener('intentReceived', (data) => cb(data)).catch(() => {});
   IntentBridge.getPending().then((r) => { if (r && r.data) cb(r.data); }).catch(() => {});
+}
+
+// Acceso directo «Dictar nota» en la pantalla de inicio (v0.6.2, solo en el APK) → 'ok' | 'unsupported' | 'old' | 'error'.
+// 'old' = APK anterior a la v0.6.2 (no trae el método).
+export async function pinDictateShortcut() {
+  if (!isNative) return 'unsupported';
+  try {
+    const r = await IntentBridge.agregarAccesoDictar();
+    return r?.ok ? 'ok' : 'unsupported';
+  } catch (e) {
+    return /not implemented|no implementado|UNIMPLEMENTED/i.test(`${e?.code} ${e?.message}`) ? 'old' : 'error';
+  }
 }
 
 // Descarga una página sin la restricción del navegador (solo en el APK)

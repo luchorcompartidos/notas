@@ -105,11 +105,82 @@ export function checkTaskItem(editor, id) {
 }
 
 // Imagen que puede venir guardada aparte ("img:<nota>/<imagen>"): se resuelve al mostrarla.
+// Audio del dictado (v0.6.2): es un nodo «image» con src "aud:…" (y alt «Audio del dictado», title "ms|fecha"), así las
+// versiones viejas de ANote... que no lo conocen lo dejan en la nota (con un tipo de nodo nuevo, y-prosemirror lo
+// borraría al abrirla) y lo muestran como una imagen rota. Acá se dibuja un reproductor.
 const PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+export const AUDIO_ALT = 'Audio del dictado';
+export const isAudioSrc = (src) => typeof src === 'string' && (src.startsWith('aud:') || src.startsWith('data:audio/'));
+export const audioInfo = (attrs) => {
+  const [ms, at] = String(attrs?.title || '').split('|').map(Number);
+  return { ms: ms > 0 ? ms : 0, at: at > 0 ? at : null };
+};
+export const formatDuration = (ms) => { const t = Math.round((ms || 0) / 1000); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+
+// Chrome graba WebM sin la duración: el reproductor muestra 0:00 hasta el final. Saltar al final y volver la calcula.
+export function fixAudioDuration(audio) {
+  audio.addEventListener('loadedmetadata', () => {
+    if (audio.duration !== Infinity) return;
+    const back = () => { audio.removeEventListener('timeupdate', back); audio.currentTime = 0; };
+    audio.addEventListener('timeupdate', back);
+    audio.currentTime = 1e101;
+  });
+}
+
+function audioView(node, getPos, editor, resolve) {
+  const box = document.createElement('div');
+  box.className = 'nota-audio';
+  box.contentEditable = 'false';
+  box.innerHTML = '<span class="nota-audio-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5.3-3c0 3-2.5 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.4 2.7 6.2 6 6.7V21h2v-3.3c3.3-.5 6-3.3 6-6.7h-1.7z"/></svg></span>'
+    + '<div class="nota-audio-main"><small class="nota-audio-label"></small><audio controls preload="metadata"></audio></div>'
+    + '<button type="button" class="nota-audio-del" aria-label="Quitar el audio de la nota" title="Quitar el audio"><svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button>';
+  const audio = box.querySelector('audio');
+  fixAudioDuration(audio);
+  const label = box.querySelector('.nota-audio-label');
+  const del = box.querySelector('.nota-audio-del');
+  let current = null;
+  const show = (n) => {
+    const { ms, at } = audioInfo(n.attrs);
+    const when = at ? new Date(at).toLocaleString('es-AR', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+    label.textContent = [AUDIO_ALT, ms ? formatDuration(ms) : '', when].filter(Boolean).join(' · ');
+    const src = n.attrs.src;
+    if (src === current) return;
+    current = src;
+    box.classList.remove('nota-audio-missing');
+    if (src && src.startsWith('aud:')) {
+      box.classList.add('nota-audio-loading');
+      (resolve ? resolve(src) : Promise.resolve(null)).then((d) => {
+        if (current !== src) return;
+        box.classList.remove('nota-audio-loading');
+        if (d) audio.src = d; else { box.classList.add('nota-audio-missing'); label.textContent = `${AUDIO_ALT}: no se pudo cargar`; }
+      });
+    } else audio.src = src || '';
+  };
+  del.addEventListener('click', (e) => {
+    e.preventDefault();
+    if (!editor?.isEditable || typeof getPos !== 'function') return;
+    const pos = getPos();
+    const n = editor.state.doc.nodeAt(pos);
+    if (!n || n.type.name !== 'image') return;
+    editor.view.dispatch(editor.state.tr.delete(pos, pos + n.nodeSize));
+    box.dispatchEvent(new CustomEvent('anote-audio-removed', { bubbles: true }));
+  });
+  show(node);
+  del.hidden = !editor?.isEditable;
+  return {
+    dom: box,
+    update: (n) => { if (n.type.name !== 'image' || !isAudioSrc(n.attrs.src)) return false; show(n); del.hidden = !editor?.isEditable; return true; },
+    stopEvent: (e) => box.contains(e.target) && e.target !== box, // los controles del reproductor no los toma el editor
+    ignoreMutation: () => true,
+    destroy: () => { try { audio.pause(); } catch { /* nada */ } },
+  };
+}
+
 export const ImagenAparte = Image.extend({
   addNodeView() {
     const resolve = this.options.resolve;
-    return ({ node }) => {
+    return ({ node, getPos, editor }) => {
+      if (isAudioSrc(node.attrs.src)) return audioView(node, getPos, editor, resolve);
       const img = document.createElement('img');
       let current = null;
       const show = (src) => {
@@ -125,10 +196,28 @@ export const ImagenAparte = Image.extend({
         } else { img.src = src || ''; img.classList.remove('img-loading', 'img-missing'); }
       };
       show(node.attrs.src);
-      return { dom: img, update: (n) => { if (n.type.name !== 'image') return false; show(n.attrs.src); return true; } };
+      return { dom: img, update: (n) => { if (n.type.name !== 'image' || isAudioSrc(n.attrs.src)) return false; show(n.attrs.src); return true; } };
     };
   },
 });
+
+// Agrega el audio del dictado como un bloque justo después del renglón que contiene «pos» (o al final de la nota).
+export function insertAudioAfter(editor, pos, { src, ms, at }) {
+  const st = editor.state;
+  const node = st.schema.nodes.image.create({ src, alt: AUDIO_ALT, title: `${Math.round(ms || 0)}|${at || Date.now()}` });
+  const tr = st.tr;
+  let where = st.doc.content.size;
+  try {
+    const $p = st.doc.resolve(Math.max(0, Math.min(pos ?? where, st.doc.content.size)));
+    for (let d = $p.depth; d > 0; d--) {
+      const after = $p.after(d);
+      if ($p.node(d - 1).canReplaceWith($p.index(d - 1) + 1, $p.index(d - 1) + 1, node.type)) { where = after; break; }
+    }
+  } catch { where = st.doc.content.size; }
+  try { tr.insert(where, node); } catch { tr.insert(st.doc.content.size, node); }
+  editor.view.dispatch(tr);
+  return true;
+}
 
 /* ---------- Tablas ---------- */
 // Alineación de cada celda: horizontal (izquierda por defecto) y vertical (arriba por defecto).
@@ -1459,7 +1548,7 @@ export function summarize(json, text) {
   const walk = (node) => {
     if (node.type === 'taskItem') { total++; if (node.attrs?.checked) done++; }
     if (node.type === 'table') tables++;
-    if (node.type === 'image' && !thumb) thumb = node.attrs?.src || null;
+    if (node.type === 'image' && !thumb && !isAudioSrc(node.attrs?.src)) thumb = node.attrs?.src || null;
     node.content?.forEach(walk);
   };
   walk(json);

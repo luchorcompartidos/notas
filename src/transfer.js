@@ -109,9 +109,13 @@ export function colWidths(geom, rows, avail, perPx, pad, measure) {
   return min.map((x, j) => x + ((avail - sMin) * (max[j] - x)) / (sMax - sMin));
 }
 
+// Audio del dictado (v0.6.2): nodo «image» con src "aud:…" (o ya resuelto, "data:audio/…").
+const isAudio = (n) => /^(aud:|data:audio\/)/.test(n?.attrs?.src || '');
+
 export async function resolveImages(json, getImage) {
   const walk = async (n) => {
-    if (n.type === 'image' && n.attrs?.src?.startsWith('img:')) n.attrs.src = (await getImage(n.attrs.src)) || '';
+    // Imágenes ("img:…") y audio del dictado ("aud:…", v0.6.2) guardados aparte: getImage resuelve los dos.
+    if (n.type === 'image' && /^(img|aud):/.test(n.attrs?.src || '')) n.attrs.src = (await getImage(n.attrs.src)) || '';
     for (const c of n.content || []) await walk(c);
   };
   await walk(json);
@@ -127,7 +131,7 @@ function blocksToText(nodes, depth = 0) {
     if (n.type === 'paragraph' || n.type === 'heading') out.push(pad + inline(n));
     else if (n.type === 'blockquote') out.push(...blocksToText(n.content, depth).map((l) => `> ${l}`));
     else if (n.type === 'horizontalRule') out.push('—————');
-    else if (n.type === 'image') out.push(`${pad}[imagen]`);
+    else if (n.type === 'image') out.push(`${pad}${isAudio(n) ? '[audio del dictado]' : '[imagen]'}`);
     else if (n.type === 'table') { out.push(...tableRows(n).map((r) => pad + r.map(cellPlain).join(' | ')), ''); }
     else if (['bulletList', 'orderedList', 'taskList'].includes(n.type)) {
       num = 0;
@@ -171,6 +175,7 @@ function blocksToMd(nodes, depth = 0) {
     else if (n.type === 'heading') out.push(`${'#'.repeat((n.attrs?.level || 1) + 1)} ${(n.content || []).map(mdInline).join('')}`, '');
     else if (n.type === 'blockquote') out.push(...blocksToMd(n.content, depth).map((l) => (l ? `> ${l}` : '>')));
     else if (n.type === 'horizontalRule') out.push('---', '');
+    else if (n.type === 'image' && isAudio(n)) out.push(`${pad}[audio del dictado]`, '');
     else if (n.type === 'image') out.push(`${pad}![imagen](${n.attrs?.src || ''})`, '');
     else if (n.type === 'table') {
       const rows = tableRows(n);
@@ -281,6 +286,7 @@ export async function toDocx(notes) {
         }
         if (trs.length) out.push(new Table({ rows: trs, columnWidths: widths, layout: TableLayoutType.FIXED, width: { size: widths.reduce((s, w) => s + w, 0), type: WidthType.DXA } }), new Paragraph({ children: [] }));
       }
+      else if (n.type === 'image' && isAudio(n)) out.push(new Paragraph({ children: [new TextRun({ text: '[Audio del dictado]', italics: true })] }));
       else if (n.type === 'image' && n.attrs?.src) {
         try {
           const r = await rasterize(n.attrs.src, 'image/png', 1200);
@@ -445,6 +451,7 @@ export async function toPdf(notes) {
         pdf.setPage(last);
         y += 6.5;  // 3 mm de espacio + lo que sube la letra del renglón siguiente (antes quedaba pegado al borde)
       }
+      else if (n.type === 'image' && isAudio(n)) { /* audio del dictado: no va en el PDF */ }
       else if (n.type === 'image' && n.attrs?.src) {
         try {
           const r = await rasterize(n.attrs.src, 'image/jpeg', 1400);
@@ -670,7 +677,7 @@ export function toWhatsApp(note) {
 
 export function noteImages(note) {
   const list = [];
-  const walk = (n) => { if (n.type === 'image' && n.attrs?.src?.startsWith('data:')) list.push(n.attrs.src); (n.content || []).forEach(walk); };
+  const walk = (n) => { if (n.type === 'image' && n.attrs?.src?.startsWith('data:image')) list.push(n.attrs.src); (n.content || []).forEach(walk); };
   walk(note.json || {});
   return list;
 }
