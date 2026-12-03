@@ -15,6 +15,7 @@ import { TableMap, CellSelection, addRow, addColumn, removeRow, removeColumn } f
 import { ySyncPluginKey } from 'y-prosemirror';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
+import { findWrapping } from '@tiptap/pm/transform';
 import * as Sel from './seleccion.js';
 
 const rid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
@@ -1497,6 +1498,7 @@ export function createEditor(element, { ydoc, onUpdate, onState, onCreate, remin
       Placeholder.configure({ placeholder: 'Escribí tu nota…' }),
       PegarTablaTSV,
       RenglonFinal,
+      Tabulacion,
       SeleccionCeldas,
       Collaboration.configure({ document: ydoc, field: 'default' }),
     ],
@@ -1513,6 +1515,123 @@ export function createEditor(element, { ydoc, onUpdate, onState, onCreate, remin
   });
 }
 
+/* ---------- Tabulación y casillas por renglón (v0.6.3) ---------- */
+// Renglones que toca la selección: cada bloque de texto y, dentro de él, cada tramo separado por un salto de línea
+// (Shift + Enter). Si la selección termina justo al principio de un renglón, ese renglón no cuenta (como en Notepad++).
+export function selectedLines(doc, from, to) {
+  const out = [];
+  doc.nodesBetween(from, to, (node, pos) => {
+    if (!node.isTextblock) return true;
+    const start = pos + 1;
+    let s = start;
+    const segs = [];
+    node.forEach((child, off) => {
+      if (child.type.name === 'hardBreak') { segs.push([s, start + off, start + off]); s = start + off + 1; }
+    });
+    segs.push([s, pos + node.nodeSize - 1, null]);
+    for (const [a, b, br] of segs) {
+      if (b < from || a > to) continue;
+      if (from < to && a === to && a > from) continue;
+      out.push({ start: a, end: b, br, block: node, blockPos: pos });
+    }
+    return false;
+  });
+  return out;
+}
+
+// Tab: agrega una tabulación (en la PC). Con el cursor, donde está; con varios renglones elegidos (o parte de uno),
+// al principio de cada renglón con texto. Las listas (sangría) y las tablas (celda siguiente) lo atienden antes.
+export function indentLines(state, dispatch) {
+  const sel = state.selection;
+  if (sel instanceof CellSelection || !sel.$from.parent.isTextblock) return false;
+  const tr = state.tr;
+  if (sel.empty) tr.insertText('\t');
+  else {
+    let lines = selectedLines(state.doc, sel.from, sel.to);
+    if (lines.length > 1) lines = lines.filter((l) => l.end > l.start);
+    for (const l of lines.reverse()) tr.insertText('\t', l.start);
+  }
+  dispatch?.(tr.scrollIntoView());
+  return true;
+}
+
+// Shift + Tab: saca una tabulación (o hasta 4 espacios) del principio de cada renglón tocado.
+export function outdentLines(state, dispatch) {
+  const sel = state.selection;
+  if (sel instanceof CellSelection || !sel.$from.parent.isTextblock) return false;
+  const tr = state.tr;
+  for (const l of selectedLines(state.doc, sel.from, sel.to).reverse()) {
+    const head = state.doc.textBetween(l.start, Math.min(l.end, l.start + 4), '', '');
+    const n = head.startsWith('\t') ? 1 : (head.match(/^ +/) || [''])[0].length;
+    if (n) tr.delete(l.start, l.start + n);
+  }
+  if (tr.docChanged) dispatch?.(tr.scrollIntoView());
+  return true;
+}
+
+const Tabulacion = Extension.create({
+  name: 'tabulacion',
+  priority: 10,  // después de las listas y las tablas
+  addKeyboardShortcuts() {
+    return {
+      Tab: () => indentLines(this.editor.state, this.editor.view.dispatch),
+      'Shift-Tab': () => outdentLines(this.editor.state, this.editor.view.dispatch),
+    };
+  },
+});
+
+const ancestor = ($p, names) => { for (let d = $p.depth; d > 0; d--) if (names.includes($p.node(d).type.name)) return $p.node(d).type.name; return null; };
+
+// Botón «Casillas»: pone una casilla al principio de cada renglón tocado (el texto sigue a la derecha, en el mismo
+// renglón). Con varios renglones elegidos, solo los que tienen texto; los renglones de un párrafo con saltos de línea
+// se separan. Si todos ya son casillas, las saca. En listas con viñetas/numeradas, títulos o celdas elegidas: como antes.
+export function toggleCasillas(editor) {
+  const st = editor.state;
+  const sel = st.selection;
+  const plain = () => editor.chain().focus().toggleTaskList().run();
+  if (sel instanceof CellSelection || !sel.$from.parent.isTextblock) return plain();
+  let lines = selectedLines(st.doc, sel.from, sel.to);
+  if (!lines.length) return plain();
+  if (lines.length > 1) lines = lines.filter((l) => l.end > l.start);
+  if (!lines.length) return plain();
+  const where = (l) => ancestor(st.doc.resolve(l.start), ['taskItem', 'listItem']);
+  if (lines.every((l) => where(l) === 'taskItem')) return plain();
+  if (lines.some((l) => where(l) === 'listItem')) return plain();
+  const para = st.schema.nodes.paragraph;
+  const todo = lines.filter((l) => !where(l) && l.block.type === para);
+  if (!todo.length) return plain();
+  const tr = st.tr;
+  // 1) Separar en párrafos los renglones con salto de línea (de atrás para adelante).
+  const breaks = new Set();
+  for (const l of todo) {
+    const segs = selectedLines(st.doc, l.blockPos + 1, l.blockPos + l.block.nodeSize - 1);
+    const i = segs.findIndex((x) => x.start === l.start);
+    if (segs[i]?.br != null) breaks.add(segs[i].br);
+    if (i > 0 && segs[i - 1].br != null) breaks.add(segs[i - 1].br);
+  }
+  for (const h of [...breaks].sort((a, b) => b - a)) { tr.delete(h, h + 1); tr.split(h); }
+  // 2) Envolver cada párrafo en una casilla (de atrás para adelante).
+  const paras = [...new Set(todo.map((l) => tr.doc.resolve(tr.mapping.map(l.start, 1)).before()))].sort((a, b) => b - a);
+  const list = st.schema.nodes.taskList;
+  for (const p of paras) {
+    const range = tr.doc.resolve(p + 1).blockRange();
+    const wrap = range && findWrapping(range, list);
+    if (wrap) tr.wrap(range, wrap);
+  }
+  // 3) Unir listas de casillas que quedaron pegadas.
+  const joins = [];
+  const scan = (node, start) => node.forEach((child, off, i) => {
+    if (i > 0 && child.type === list && node.child(i - 1).type === list) joins.push(start + off);
+    if (!child.isTextblock && !child.isLeaf) scan(child, start + off + 1);
+  });
+  scan(tr.doc, 0);
+  for (const j of joins.sort((a, b) => b - a)) tr.join(j);
+  if (!tr.docChanged) return plain();
+  editor.view.dispatch(tr.scrollIntoView());
+  editor.view.focus();
+  return true;
+}
+
 // Comandos de la barra de formato.
 export function runCommand(editor, cmd) {
   const c = editor.chain().focus();
@@ -1524,7 +1643,7 @@ export function runCommand(editor, cmd) {
     case 'underline': return c.toggleUnderline().run();
     case 'bulletList': return c.toggleBulletList().run();
     case 'orderedList': return c.toggleOrderedList().run();
-    case 'taskList': return c.toggleTaskList().run();
+    case 'taskList': return toggleCasillas(editor);
     case 'heading': {
       // Ciclo: párrafo → Título 1 → Título 2 → párrafo
       if (editor.isActive('heading', { level: 1 })) return c.setHeading({ level: 2 }).run();

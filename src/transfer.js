@@ -226,7 +226,7 @@ const b64ToBytes = (url) => Uint8Array.from(atob(url.split(',')[1]), (ch) => ch.
 /* ---------- Word (.docx) ---------- */
 export async function toDocx(notes) {
   const d = await import('docx');
-  const { Document, Packer, Paragraph, TextRun, HeadingLevel, ImageRun, ExternalHyperlink, LevelFormat, AlignmentType, Table, TableRow, TableCell, WidthType, VerticalAlign, TableLayoutType, HeightRule } = d;
+  const { Document, Packer, Paragraph, TextRun, Tab, HeadingLevel, ImageRun, ExternalHyperlink, LevelFormat, AlignmentType, Table, TableRow, TableCell, WidthType, VerticalAlign, TableLayoutType, HeightRule } = d;
   // Tablas: anchos en twips (1 mm = 56,7 twips). Ancho útil de la hoja A4 con márgenes de 1440: 11906 − 2 × 1440.
   const TW_PX = PX_MM * 56.7; const TW_AVAIL = 9026; const TW_PAD = 108;
   let mctx = null;
@@ -243,7 +243,9 @@ export async function toDocx(notes) {
     if (n.type === 'hardBreak') return [new TextRun({ text: '', break: 1 })];
     if (n.type !== 'text') return runs(n.content);
     const marks = (n.marks || []).map((m) => m.type);
-    const opts = { text: n.text, bold: marks.includes('bold'), italics: marks.includes('italic'), strike: marks.includes('strike'), underline: marks.includes('underline') ? {} : undefined };
+    // Tabulaciones (Tab en la PC, v0.6.3): en Word van como tabulación de verdad.
+    const tabbed = n.text.includes('\t') ? { children: n.text.split('\t').flatMap((t, i) => (i ? [new Tab(), t] : [t])).filter((x) => x !== '') } : { text: n.text };
+    const opts = { ...tabbed, bold: marks.includes('bold'), italics: marks.includes('italic'), strike: marks.includes('strike'), underline: marks.includes('underline') ? {} : undefined };
     const link = (n.marks || []).find((m) => m.type === 'link');
     return link ? [new ExternalHyperlink({ link: link.attrs.href, children: [new TextRun({ ...opts, style: 'Hyperlink' })] })] : [new TextRun(opts)];
   });
