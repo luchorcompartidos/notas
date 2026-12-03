@@ -77,11 +77,37 @@ const check = (name, cond, extra) => { if (cond) ok++; else { fails++; console.l
   await set('<ul><li><p>item|</p></li></ul>'); await p.keyboard.press('Enter'); await p.keyboard.type('dos');
   await eq('Enter en una lista: como siempre', '<ul><li><p>item</p></li><li><p>dos</p></li></ul>');
 
-  // Botones ⇥ / ⇤ de la barra
-  await set('<p>ab|c</p>'); await p.evaluate(() => runCommand(ed, 'indent')); await p.keyboard.type('X');
-  await eq('botón Agregar tabulación', '<p>ab\tXc</p>');
-  await p.evaluate(() => runCommand(ed, 'outdent'));
-  await eq('botón Quitar tabulación (no había al principio)', '<p>ab\tXc</p>');
+  // Botones ⇥ / ⇤ de la barra (v0.7.1: al principio del renglón, y en listas suben o bajan el nivel)
+  const btn = (c) => p.evaluate((c) => runCommand(ed, c), c);
+  await set('<p>ab|c</p>'); await btn('indent'); await p.keyboard.type('X');
+  await eq('botón ⇥: tabulación al principio del renglón', '<p>\tabXc</p>');
+  await btn('outdent');
+  await eq('botón ⇤: la saca', '<p>abXc</p>');
+  await set('<p>[uno</p><p>do]s</p>'); await btn('indent');
+  await eq('botón ⇥ con varios renglones', '<p>\tuno</p><p>\tdos</p>');
+  await set('<ul><li><p>A</p></li><li><p>B|</p></li></ul>'); await btn('indent');
+  await eq('botón ⇥ en viñetas: anida', '<ul><li><p>A</p><ul><li><p>B</p></li></ul></li></ul>');
+  await btn('outdent');
+  await eq('botón ⇤ en viñetas: desanida', '<ul><li><p>A</p></li><li><p>B</p></li></ul>');
+  await set('<ol><li><p>A</p></li><li><p>[B</p></li><li><p>C]</p></li></ol>'); await btn('indent');
+  await eq('botón ⇥ en lista numerada con varios renglones', '<ol><li><p>A</p><ol><li><p>B</p></li><li><p>C</p></li></ol></li></ol>');
+  await set('<ul data-type="taskList"><li data-type="taskItem"><p>A</p></li><li data-type="taskItem"><p>B|</p></li></ul>'); await btn('indent');
+  await eq('botón ⇥ en casillas: anida', '<ul data-type="taskList"><li>☐<div><p>A</p><ul data-type="taskList"><li>☐<div><p>B</p></div></li></ul></div></li></ul>');
+  await set('<ul><li><p>Primero|</p></li></ul>'); await btn('indent');
+  await eq('botón ⇥ en el primer renglón de una lista (no se puede anidar): tabulación', '<ul><li><p>\tPrimero</p></li></ul>');
+  await set('<ul><li><p>Solo|</p></li></ul>'); await btn('outdent');
+  await eq('botón ⇤ en el primer nivel: saca la viñeta (como Shift + Tab)', '<p>Solo</p>');
+  // YAML: sangría de 2 espacios (no admite tabulaciones)
+  await modos({ lang: 'yaml' });
+  await set('<p>|</p>'); await p.keyboard.type('jobs:'); await p.keyboard.press('Enter'); await p.keyboard.type('build:');
+  await p.keyboard.press('Enter'); await p.keyboard.type('x: 1');
+  await eq('YAML: Enter con 2 espacios', '<p>jobs:</p><p>  build:</p><p>    x: 1</p>');
+  await p.keyboard.press('Tab'); await btn('outdent');
+  await eq('YAML: Tab y ⇤ de a 2 espacios', '<p>jobs:</p><p>  build:</p><p>  x: 1  </p>');
+  check('resaltado YAML', (await toks()).startsWith('a:jobs a:build a:x n:1'), await toks());
+  await modos({ lang: 'ts' }); await set('<p>interface A { n: number }</p>');
+  check('resaltado TypeScript', (await toks()) === 'k:interface t:number', await toks());
+  await modos({ lang: 'js' });
 
   // Pegar: un renglón por línea, con los vacíos y las tabulaciones
   await set('<p>|</p>');

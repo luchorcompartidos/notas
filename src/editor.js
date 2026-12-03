@@ -18,7 +18,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { findWrapping } from '@tiptap/pm/transform';
 import { Slice, Fragment } from '@tiptap/pm/model';
 import * as Sel from './seleccion.js';
-import { resaltar, sangriaSiguiente } from './codigo.js';
+import { resaltar, sangriaSiguiente, unidadSangria } from './codigo.js';
 
 const rid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 const reminderKey = new PluginKey('casillasConRecordatorio');
@@ -1544,15 +1544,17 @@ export function selectedLines(doc, from, to) {
 
 // Tab: agrega una tabulación (en la PC). Con el cursor, donde está; con varios renglones elegidos (o parte de uno),
 // al principio de cada renglón con texto. Las listas (sangría) y las tablas (celda siguiente) lo atienden antes.
-export function indentLines(state, dispatch) {
+// alInicio (botón ⇥, v0.7.1): también con el cursor, al principio del renglón. En el modo código YAML, 2 espacios.
+export function indentLines(state, dispatch, alInicio = false) {
   const sel = state.selection;
   if (sel instanceof CellSelection || !sel.$from.parent.isTextblock) return false;
+  const unit = unidadSangria(modosKey.getState(state)?.lang);
   const tr = state.tr;
-  if (sel.empty) tr.insertText('\t');
+  if (sel.empty && !alInicio) tr.insertText(unit);
   else {
     let lines = selectedLines(state.doc, sel.from, sel.to);
     if (lines.length > 1) lines = lines.filter((l) => l.end > l.start);
-    for (const l of lines.reverse()) tr.insertText('\t', l.start);
+    for (const l of lines.reverse()) tr.insertText(unit, l.start);
   }
   dispatch?.(tr.scrollIntoView());
   return true;
@@ -1562,9 +1564,11 @@ export function indentLines(state, dispatch) {
 export function outdentLines(state, dispatch) {
   const sel = state.selection;
   if (sel instanceof CellSelection || !sel.$from.parent.isTextblock) return false;
+  const unit = unidadSangria(modosKey.getState(state)?.lang);
+  const max = unit === '\t' ? 4 : unit.length;
   const tr = state.tr;
   for (const l of selectedLines(state.doc, sel.from, sel.to).reverse()) {
-    const head = state.doc.textBetween(l.start, Math.min(l.end, l.start + 4), '', '');
+    const head = state.doc.textBetween(l.start, Math.min(l.end, l.start + max), '', '');
     const n = head.startsWith('\t') ? 1 : (head.match(/^ +/) || [''])[0].length;
     if (n) tr.delete(l.start, l.start + n);
   }
@@ -1841,6 +1845,16 @@ export function setModos(editor, patch) {
 }
 export const modosDe = (editor) => (editor && !editor.isDestroyed && modosKey.getState(editor.state)) || { lang: '', nros: false, total: 0 };
 
+// Botones ⇤ / ⇥ de la barra (v0.7.1, siempre visibles): en una lista (viñetas, numerada o casillas) bajan o suben el
+// renglón de nivel, como Tab y Shift + Tab (⇤ en el primer nivel saca la viñeta). Si no se puede (el primer renglón de
+// una lista no se puede anidar) o fuera de una lista, agregan o sacan una tabulación al principio de cada renglón.
+function sangrar(editor, dir) {
+  editor.view.focus();
+  const item = ancestor(editor.state.selection.$from, ['taskItem', 'listItem']);
+  if (item && (dir > 0 ? editor.commands.sinkListItem(item) : editor.commands.liftListItem(item))) return true;
+  return dir > 0 ? indentLines(editor.state, editor.view.dispatch, true) : outdentLines(editor.state, editor.view.dispatch);
+}
+
 // Comandos de la barra de formato.
 export function runCommand(editor, cmd) {
   const c = editor.chain().focus();
@@ -1853,8 +1867,8 @@ export function runCommand(editor, cmd) {
     case 'bulletList': return c.toggleBulletList().run();
     case 'orderedList': return c.toggleOrderedList().run();
     case 'taskList': return toggleCasillas(editor);
-    case 'indent': editor.view.focus(); return indentLines(editor.state, editor.view.dispatch);
-    case 'outdent': editor.view.focus(); return outdentLines(editor.state, editor.view.dispatch);
+    case 'indent': return sangrar(editor, 1);
+    case 'outdent': return sangrar(editor, -1);
     case 'heading': {
       // Ciclo: párrafo → Título 1 → Título 2 → párrafo
       if (editor.isActive('heading', { level: 1 })) return c.setHeading({ level: 2 }).run();

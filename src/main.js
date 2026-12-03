@@ -1027,7 +1027,6 @@ function updateToolbar(ed) {
     b.classList.toggle('active', isActive(ed, cmd));
     if (cmd === 'undo') b.disabled = !ed.can().undo();
     if (cmd === 'redo') b.disabled = !ed.can().redo();
-    if (cmd === 'indent' || cmd === 'outdent') b.hidden = !modosDe(ed).lang;
   });
   updateTableBar(ed);
 }

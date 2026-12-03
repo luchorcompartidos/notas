@@ -9,6 +9,10 @@ const want = '# Script\n\n```python\ndef f(x):\n\tif x:\n\t\treturn 1\n\nprint(f
 if (md !== want) { fails++; console.log('FALLA md', JSON.stringify(md)); } else console.log('md bien');
 const comun = toMarkdown({ ...note, code: '' });
 if (comun.includes('```')) { fails++; console.log('FALLA md sin modo código', comun); } else console.log('md común sin bloque: bien');
+const mdNota = toMarkdown({ title: 'Léame', code: 'md', json: { type: 'doc', content: [P('## Uso'), P(''), P('- uno')] } });
+if (mdNota !== '# Léame\n\n## Uso\n\n- uno\n') { fails++; console.log('FALLA md de una nota Markdown', JSON.stringify(mdNota)); } else console.log('md de una nota Markdown (tal cual): bien');
+const yml = toMarkdown({ title: '', code: 'yaml', json: { type: 'doc', content: [P('a: 1')] } });
+if (yml !== '```yaml\na: 1\n```\n') { fails++; console.log('FALLA md YAML', JSON.stringify(yml)); } else console.log('md YAML: bien');
 fs.writeFileSync(`${process.env.OUT}/codigo.md`, md);
 fs.writeFileSync(`${process.env.OUT}/codigo.txt`, toText(note));
 const docx = await toDocx([note, { ...note, title: 'Común', code: '' }]);

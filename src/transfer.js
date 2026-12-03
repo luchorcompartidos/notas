@@ -202,11 +202,16 @@ function blocksToMd(nodes, depth = 0) {
   return out;
 }
 
-const MD_FENCE = { js: 'javascript', html: 'html', css: 'css', json: 'json', python: 'python', sql: 'sql' };
+const MD_FENCE = {
+  js: 'javascript', html: 'html', css: 'css', json: 'json', python: 'python', sql: 'sql', ts: 'typescript', yaml: 'yaml',
+  bash: 'bash', ps: 'powershell', java: 'java', kotlin: 'kotlin', xml: 'xml',
+};
 export function toMarkdown(note) {
   // Nota en modo código (v0.7.0): el texto tal cual, dentro de un bloque ```lenguaje (sin quitar renglones vacíos).
   if (note.code) {
     const code = blocksToText(note.json?.content).join('\n').replace(/\n+$/, '');
+    // Una nota en modo Markdown ya es Markdown: va tal cual (v0.7.1).
+    if (note.code === 'md') return `${note.title ? `# ${note.title}\n\n` : ''}${code}\n`;
     const fence = /```/.test(code) ? '~~~~' : '```';
     return `${note.title ? `# ${note.title}\n\n` : ''}${fence}${MD_FENCE[note.code] || ''}\n${code}\n${fence}\n`;
   }
