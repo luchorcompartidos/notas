@@ -119,6 +119,19 @@ if 'CierreActivity' not in m:
 if 'WRITE_EXTERNAL_STORAGE' not in m:
     m = m.replace('<application', '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />\n\n    <application', 1)
 assert 'WRITE_EXTERNAL_STORAGE' in m, 'No se pudo agregar el permiso de almacenamiento al manifest'
+
+# Dictado por voz (v0.6.0, plugin propio Voz): micrófono (en Android 5 viene dado al instalar; desde Android 6 se pide
+# en la app) y, desde Android 11, declarar que la app busca el servicio de reconocimiento de voz (si no,
+# SpeechRecognizer.isRecognitionAvailable() da falso aunque esté la app de Google).
+if 'RECORD_AUDIO' not in m:
+    m = m.replace('<application', '<uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-feature android:name="android.hardware.microphone" android:required="false" />\n\n    <application', 1)
+consulta = '<intent><action android:name="android.speech.RecognitionService" /></intent>'
+if 'android.speech.RecognitionService' not in m:
+    if '<queries>' in m:
+        m = m.replace('<queries>', '<queries>\n        ' + consulta, 1)
+    else:
+        m = m.replace('<application', '<queries>\n        ' + consulta + '\n    </queries>\n\n    <application', 1)
+assert 'RECORD_AUDIO' in m and 'android.speech.RecognitionService' in m, 'No se pudo preparar el manifest para el dictado por voz'
 assert 'FileProvider' in m, 'El manifest ya no trae el FileProvider de Capacitor (lo usa copiar imágenes)'
 
 open(m_path, 'w', encoding='utf-8').write(m)
@@ -157,4 +170,5 @@ if 'androidx.biometric' not in g:
 assert 'android.intent.action.SEND' in m, 'No se pudo agregar "Compartir con…" al manifest'
 assert 'NotaRapidaWidget' in m, 'No se pudo agregar el widget al manifest'
 assert '.AnoteApp' in m and 'CierreActivity' in m, 'No se pudo agregar el atrapador de cierres al manifest'
-print('Proyecto Android ajustado: ícono, splash, widget, accesos directos, Compartir con… y huella')
+assert 'registerPlugin(VozPlugin.class)' in open(f'{PKG_DIR}/MainActivity.java', encoding='utf-8').read(), 'MainActivity no registra el plugin Voz'
+print('Proyecto Android ajustado: ícono, splash, widget, accesos directos, Compartir con…, huella y dictado por voz')

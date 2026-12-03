@@ -1,0 +1,26 @@
+// Dependencias de mentira para probar el bloque del dictado por voz de src/main.js en Chrome sin interfaz.
+const $ = (s) => document.querySelector(s);
+const isNative = false;
+const icon = (n) => `<svg data-i="${n}"></svg>`;
+const hydrateIcons = () => {};
+const haptic = () => {};
+const log = (window.log = []);
+const snackbar = (t, a, fn) => { log.push(['snack', t, a || '']); window.lastSnackAction = fn; };
+const clipboardWrite = async (t) => { log.push(['clip', t]); return true; };
+const markDirty = () => log.push(['dirty']);
+const setView = (v) => log.push(['view', v]);
+const state = { repo: { create: () => 'n1', setMeta() {} }, filter: { kind: 'notes' }, current: null };
+let editor = null;
+function fakeEditor() {
+  return {
+    isEditable: true, isFocused: false, text: '', state: { selection: { empty: true, to: 1 } },
+    getText() { return this.text; },
+    chain() { const c = { undo: () => { log.push(['undo']); return c; }, run: () => true }; return c; },
+  };
+}
+const insertDictation = (ed, text, opts) => { log.push(['insert', text, !!opts.atEnd]); ed.text += text; ed.state.selection = { empty: true, to: ed.text.length + 1 }; return true; };
+async function openNote(id) { state.current = { id }; editor = fakeEditor(); }
+function goBack() { log.push(['goBack']); state.current = null; editor = null; }
+function openSheet(html, onReady) { $('#sheet-body').innerHTML = html; $('#sheet').classList.add('open'); onReady($('#sheet-body')); }
+function closeOverlays() { const o = $('#sheet').classList.contains('open'); $('#sheet').classList.remove('open'); return o; }
+// voz.js (camino web) sin imports

@@ -7,12 +7,13 @@ import {
   tableContext, setCellsAttrs, insertTable, runTableCommand, ALIGN_H, ALIGN_V,
   tableSizes, setColumnWidth, setColumnsMode, setRowHeight, setRowsMode,
   copyTablePart, insertCopied, duplicateTablePart, getTableClip, CELL_BG, sortTable, placeCursorAt,
-  needsTrailingParagraph, writeAtEnd, needsLeadingParagraph, writeAtStart,
+  needsTrailingParagraph, writeAtEnd, needsLeadingParagraph, writeAtStart, insertDictation,
   selState, cellAtDom, startSelection, endSelection, updateSelection, dragSelection, selectionInfo, selApplyAttrs, selCommonAttrs,
   selToggleMark, selClear, selCopy, selPaste, selDeleteLines, getCellClip,
   selMerge, selSplit, cellMergeInfo, mergeCursor, splitCursor,
 } from './editor.js';
 import { colName, listText } from './seleccion.js';
+import { voiceSupport, startDictation, VOICE_MESSAGES } from './voz.js';
 import * as Y from 'yjs';
 import { generateHTML, generateJSON } from '@tiptap/core';
 import {
@@ -563,6 +564,7 @@ function renderList() {
   $('#pinned-wrap').hidden = pinned.length === 0;
   $('#others-label').hidden = pinned.length === 0 || others.length === 0;
   $('#fab').hidden = searching || ['archive', 'trash', 'reminders', 'shared'].includes(f.kind);
+  paintVoiceButtons();
   $('#btn-layout').innerHTML = icon(state.layout === 'list' ? 'viewGrid' : 'viewList');
   $('#btn-layout').setAttribute('aria-label', state.layout === 'list' ? 'Ver en cuadrícula' : 'Ver en lista');
 
@@ -1903,6 +1905,155 @@ function pickPhotoNote() {
     ${photoNoteOptions()}`, bindPhotoOptions);
 }
 
+/* ---------- Dictado por voz (v0.6.0, Parte 1: dictado → nota) ---------- */
+// Micrófono en la pantalla principal (nota nueva con lo dictado; también en ⋮ Menú) y en la barra de la nota (dicta en
+// el cursor; si el texto no tenía el foco, al final). Panel con el texto en vivo; al hacer una pausa (o con «Listo»)
+// el texto queda en la nota en una sola transacción, con «Deshacer». Reconocimiento: voz.js (plugin Voz / navegador).
+let voiceInfo = { ok: false, reason: 'todavía se está revisando si este equipo puede dictar' };
+let voiceRun = null; // dictado en curso: { stop, cancel }
+let voiceCursor = null; // dónde terminó el último dictado: { noteId, at } (para seguir en el mismo renglón)
+voiceSupport().then((s) => { voiceInfo = s; paintVoiceButtons(); });
+
+function paintVoiceButtons() {
+  const fab = $('#fab-voice');
+  if (fab) fab.hidden = $('#fab').hidden || !voiceInfo.ok;
+  const b = $('#toolbar [data-cmd="voice"]');
+  if (b) {
+    b.classList.toggle('unavailable', !voiceInfo.ok);
+    b.setAttribute('aria-label', voiceInfo.ok ? 'Dictar por voz' : `Dictar por voz: ${voiceInfo.reason}`);
+  }
+}
+
+// Botón del micrófono de la pantalla principal (y ⋮ Menú): nota nueva y enseguida a dictar, sin abrir el teclado.
+async function newVoiceNote() {
+  if (!state.repo) return;
+  if (!voiceInfo.ok) { snackbar(voiceInfo.reason); return; }
+  if (!isNative && navigator.onLine === false) { snackbar(VOICE_MESSAGES.net); return; }
+  haptic();
+  const f = state.filter;
+  const meta = f.kind === 'folder' ? { folders: [f.id] } : f.kind === 'label' ? { labels: [f.id] } : f.kind === 'templates' ? { template: true } : {};
+  const id = state.repo.create();
+  if (Object.keys(meta).length) state.repo.setMeta(id, meta);
+  $('#note-title').value = '';
+  delete $('#view-editor').dataset.color;
+  setView('editor');
+  await openNote(id, { isNew: true, meta });
+  if (state.current?.id === id && editor) startVoice({ newNote: true });
+}
+
+function startVoice({ newNote = false } = {}) {
+  if (!voiceInfo.ok) { snackbar(voiceInfo.reason); return; }
+  if (!editor || !state.current) return;
+  if (!editor.isEditable || $('#toolbar').hidden) { snackbar('Esta nota no se puede editar'); return; }
+  if (!isNative && navigator.onLine === false) { snackbar(VOICE_MESSAGES.net); return; }
+  voiceRun?.cancel();
+  const noteId = state.current.id;
+  const sel = editor.state.selection;
+  const goOn = voiceCursor?.noteId === noteId && sel.empty && sel.to === voiceCursor.at;
+  const atEnd = !goOn && (newNote || !editor.isFocused);
+  const where = newNote ? 'Queda en la nota nueva' : atEnd ? 'Se agrega al final de la nota' : 'Se agrega donde está el cursor';
+  haptic();
+  openSheet(`<div class="voz" id="voz-box" data-state="starting">
+    <div class="voz-head">
+      <button class="voz-mic ripple" id="voz-mic" aria-label="Terminar de dictar">${icon('mic')}</button>
+      <div class="voz-head-text">
+        <h2 class="sheet-title">Dictado por voz</h2>
+        <p class="sheet-text" id="voz-status">Preparando el micrófono…</p>
+      </div>
+    </div>
+    <div class="voz-text" id="voz-text" aria-live="polite"><span class="voz-final"></span><span class="voz-interim"></span><span class="voz-hint">Hablá: el texto aparece acá mientras dictás.</span></div>
+    <p class="sheet-text voz-error" id="voz-error" hidden></p>
+    <p class="sheet-text voz-note">${where}. Al hacer una pausa termina solo; para seguir, tocá de nuevo el micrófono.</p>
+    <div class="sheet-actions">
+      <button class="text-btn ripple" id="voz-cancel">Cancelar</button>
+      <span class="spacer"></span>
+      <button class="text-btn ripple" id="voz-retry" hidden>${icon('mic')}<span>Probar de nuevo</span></button>
+      <button class="filled-btn ripple" id="voz-done">Listo</button>
+    </div>
+  </div>`, (body) => {
+    const box = body.querySelector('#voz-box');
+    const status = box.querySelector('#voz-status');
+    const alive = () => box.isConnected && $('#sheet').classList.contains('open');
+    let finished = false; let retrying = false; let run = null;
+    const STATES = { starting: 'Preparando el micrófono…', listening: 'Escuchando… hablá', speaking: 'Escuchando…', processing: 'Terminando…' };
+
+    // Nota nueva que quedó vacía (se canceló o no se entendió nada): se cierra y se descarta, como siempre.
+    const leaveIfEmpty = () => {
+      if (!newNote || retrying || state.current?.id !== noteId || !editor) return;
+      if (editor.getText().trim() || $('#note-title').value.trim()) return;
+      closeOverlays();
+      goBack();
+    };
+    const insert = (text) => {
+      if (state.current?.id !== noteId || !editor || !editor.isEditable) {
+        clipboardWrite(text);
+        snackbar('La nota ya no está abierta: el texto dictado quedó copiado');
+        return false;
+      }
+      if (!insertDictation(editor, text, { atEnd })) { clipboardWrite(text); snackbar('No se pudo agregar ahí: el texto dictado quedó copiado'); return false; }
+      voiceCursor = { noteId, at: editor.state.selection.to };
+      markDirty();
+      snackbar(newNote ? 'Nota dictada' : 'Texto dictado agregado', 'Deshacer', () => editor?.chain().undo().run());
+      return true;
+    };
+    const showError = (msg) => {
+      box.dataset.state = 'error';
+      status.textContent = 'No se pudo dictar';
+      const err = box.querySelector('#voz-error');
+      err.textContent = msg;
+      err.hidden = false;
+      box.querySelector('#voz-retry').hidden = false;
+      box.querySelector('#voz-done').textContent = 'Cerrar';
+      box.querySelector('#voz-mic').setAttribute('aria-label', 'Probar de nuevo');
+    };
+
+    run = startDictation({
+      onState: (st) => { if (!alive() || finished) return; status.textContent = STATES[st] || ''; box.dataset.state = st; },
+      onLevel: (l) => box.style.setProperty('--lvl', String(Math.round(l * 100) / 100)),
+      onText: ({ final, interim }) => {
+        if (!alive()) return;
+        box.querySelector('.voz-final').textContent = final;
+        box.querySelector('.voz-interim').textContent = (final && interim ? ' ' : '') + interim;
+        box.querySelector('.voz-hint').hidden = !!(final || interim);
+      },
+      onEnd: ({ text, error, cancelled }) => {
+        finished = true;
+        if (voiceRun === run) voiceRun = null;
+        if (cancelled) { leaveIfEmpty(); return; }
+        const ok = text ? insert(text) : false;
+        if (error && !ok) {
+          if (alive()) showError(VOICE_MESSAGES[error] || VOICE_MESSAGES.client);
+          else { snackbar(VOICE_MESSAGES[error] || VOICE_MESSAGES.client); leaveIfEmpty(); }
+          return;
+        }
+        if (alive()) closeOverlays();
+      },
+    });
+    voiceRun = run;
+
+    // Si se cierra el panel (Atrás, tocar afuera u otro panel) mientras escucha, se cancela.
+    const watch = setInterval(() => {
+      if (alive()) return;
+      clearInterval(watch);
+      if (!finished) run.cancel();
+      else leaveIfEmpty();
+    }, 300);
+    const retry = () => {
+      retrying = true;
+      closeOverlays();
+      setTimeout(() => { if (state.current?.id === noteId && editor) startVoice({ newNote }); }, 260);
+    };
+    box.querySelector('#voz-cancel').addEventListener('click', () => { run.cancel(); closeOverlays(); });
+    box.querySelector('#voz-retry').addEventListener('click', retry);
+    box.querySelector('#voz-done').addEventListener('click', () => {
+      if (!finished) { run.stop(); status.textContent = STATES.processing; box.dataset.state = 'processing'; } else closeOverlays();
+    });
+    box.querySelector('#voz-mic').addEventListener('click', () => {
+      if (!finished) { run.stop(); status.textContent = STATES.processing; box.dataset.state = 'processing'; } else retry();
+    });
+  });
+}
+
 /* ---------- Tablas: selección de celdas sueltas, filas y columnas ---------- */
 // Se entra con «Seleccionar» (barra de tabla, menú de la celda o panel) o, en la PC, con Ctrl + clic.
 // Mientras tanto: tocar una celda la suma o la quita; las letras (arriba) y los números (a la izquierda)
@@ -2492,6 +2643,7 @@ function bindEditorUi() {
     b.addEventListener('click', () => {
       if (!editor) return;
       if (b.dataset.cmd === 'image') { $('#file-image').click(); return; }
+      if (b.dataset.cmd === 'voice') { startVoice(); return; }
       if (b.dataset.cmd === 'table') { openTableUi(); return; }
       runCommand(editor, b.dataset.cmd);
     });
@@ -2618,6 +2770,7 @@ $('#btn-menu-list').addEventListener('click', (e) => {
     { label: 'Ordenar por…', onClick: showSortSheet },
     { label: 'Nueva nota desde plantilla…', onClick: () => pickTemplate() },
     { label: 'Nota nueva desde una foto (leer el texto)…', onClick: pickPhotoNote },
+    { label: voiceInfo.ok ? 'Nota nueva dictada (micrófono)…' : `Nota nueva dictada: ${voiceInfo.reason}`, disabled: !voiceInfo.ok, onClick: newVoiceNote },
     { label: 'Vista de la lista (compacta / estándar)…', onClick: showListSettings },
     { label: 'Exportar y Descargar todas las notas…', onClick: () => openExportSheet(state.notes.filter((n) => !n.trashed).map((n) => n.id)) },
     { label: 'Importar notas…', onClick: pickImportFiles },
@@ -5979,6 +6132,8 @@ function init() {
     $('#note-title').focus();
     openNote(id, { isNew: true, meta });
   });
+
+  $('#fab-voice').addEventListener('click', newVoiceNote);
 
   window.addEventListener('popstate', () => {
     closeOverlays();

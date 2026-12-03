@@ -12,6 +12,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(BiometricPlugin.class);
         // Plugin propio: leer y escribir el portapapeles del sistema (copiar y pegar celdas de tablas)
         registerPlugin(PortapapelesPlugin.class);
+        // Plugin propio: dictado por voz con el reconocimiento de voz de Android (v0.6.0)
+        registerPlugin(VozPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

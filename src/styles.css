@@ -836,3 +836,42 @@ body:has(#view-editor.active) .snackbar { bottom: calc(var(--toolbar-h) + 12px +
 .img-viewer .iv-bar .spacer { flex: 1; }
 .img-viewer .icon-btn { color: #fff; }
 .img-viewer .icon-btn svg { fill: currentColor; }
+
+/* ===== v0.6.0: dictado por voz ===== */
+/* Micrófono chico arriba del botón + (pantalla principal) */
+.fab.fab-voice {
+  right: 24px; bottom: calc(16px + 56px + 16px + env(safe-area-inset-bottom));
+  width: 40px; height: 40px; border-radius: 12px;
+  background: var(--secondary-container); color: var(--on-secondary-container);
+}
+.fab.fab-voice svg { width: 22px; height: 22px; }
+/* Barra de la nota: sin reconocimiento de voz, el botón queda apagado (al tocarlo dice el motivo) */
+.tool.unavailable { opacity: .4; }
+/* Panel del dictado */
+.voz-head { display: flex; align-items: center; gap: 16px; margin-bottom: 8px; }
+.voz-head-text { flex: 1; min-width: 0; }
+.voz-head-text .sheet-title { margin-bottom: 2px; }
+.voz-head-text .sheet-text { margin: 0; }
+.voz-mic {
+  --lvl: 0; position: relative; flex: 0 0 auto; width: 64px; height: 64px; border-radius: 50%;
+  display: grid; place-items: center; background: var(--primary); color: var(--on-primary);
+}
+.voz-mic svg { width: 30px; height: 30px; fill: currentColor; position: relative; z-index: 1; }
+.voz-mic::before {
+  content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--primary); opacity: .25;
+  transform: scale(calc(1 + var(--lvl) * .45)); transition: transform .12s linear;
+}
+.voz[data-state="listening"] .voz-mic::before { animation: voz-pulso 1.6s ease-in-out infinite; }
+.voz[data-state="processing"] .voz-mic, .voz[data-state="starting"] .voz-mic { opacity: .7; }
+.voz[data-state="error"] .voz-mic { background: var(--surface-container-high); color: var(--on-surface-variant); }
+.voz[data-state="error"] .voz-mic::before { display: none; }
+@keyframes voz-pulso { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.18); } }
+.voz-text {
+  min-height: 72px; max-height: 34vh; overflow-y: auto; padding: 10px 12px; margin: 4px 0 8px;
+  border: 1px solid var(--outline-variant); border-radius: 12px;
+  font-size: 17px; line-height: 1.45; color: var(--on-surface); overflow-wrap: anywhere;
+}
+.voz-interim { color: var(--on-surface-variant); }
+.voz-hint { color: var(--on-surface-variant); font-size: 14px; }
+.voz-error { color: var(--on-surface); font-weight: 500; }
+.voz-note { font-size: 13px; }

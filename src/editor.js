@@ -1369,6 +1369,36 @@ export function writeAtEnd(editor) {
   editor.view.focus();
 }
 
+// Dictado por voz (v0.6.0): agrega el texto dictado en una sola transacción (un solo «Deshacer»).
+// atEnd: en un renglón nuevo al final de la nota (o en el último, si está vacío); si no, donde está el cursor,
+// con un espacio antes o después si hace falta y mayúscula al empezar un renglón o una oración.
+export function insertDictation(editor, text, { atEnd = false } = {}) {
+  let s = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!s) return false;
+  const st = editor.state;
+  const tr = st.tr;
+  const para = st.schema.nodes.paragraph;
+  if (atEnd) {
+    const last = tr.doc.lastChild;
+    if (!last || last.type !== para || last.content.size > 0) tr.insert(tr.doc.content.size, para.create());
+    tr.setSelection(TextSelection.atEnd(tr.doc));
+  } else if (!tr.selection.$from.parent.isTextblock || !(tr.selection instanceof TextSelection)) {
+    // Imagen u otra cosa seleccionada: justo después.
+    tr.setSelection(TextSelection.near(tr.doc.resolve(tr.selection.to)));
+  }
+  const { $from, $to, from, to } = tr.selection;
+  if (!$from.parent.isTextblock) return false;
+  const before = $from.parent.textBetween(0, $from.parentOffset, ' ', ' ');
+  const after = $to.parent.textBetween($to.parentOffset, Math.min($to.parent.content.size, $to.parentOffset + 1), ' ', ' ');
+  if (!before.trim() || /[.!?¡¿]\s*$/.test(before)) s = s.charAt(0).toLocaleUpperCase('es') + s.slice(1);
+  if (before && !/\s$/.test(before)) s = ` ${s}`;
+  if (after && !/^[\s.,;:!?)\]]/.test(after)) s = `${s} `;
+  tr.insertText(s, from, to);
+  tr.scrollIntoView();
+  editor.view.dispatch(tr);
+  return true;
+}
+
 // El contenido vive en el documento Yjs de la nota (fusión de cambios entre dispositivos).
 export function createEditor(element, { ydoc, onUpdate, onState, onCreate, reminderIds, resolveImage }) {
   return new Editor({
