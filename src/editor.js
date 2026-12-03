@@ -16,7 +16,9 @@ import { ySyncPluginKey } from 'y-prosemirror';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { findWrapping } from '@tiptap/pm/transform';
+import { Slice, Fragment } from '@tiptap/pm/model';
 import * as Sel from './seleccion.js';
+import { resaltar, sangriaSiguiente } from './codigo.js';
 
 const rid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 const reminderKey = new PluginKey('casillasConRecordatorio');
@@ -1500,10 +1502,11 @@ export function createEditor(element, { ydoc, onUpdate, onState, onCreate, remin
       RenglonFinal,
       Tabulacion,
       SeleccionCeldas,
+      ModosNota,
       Collaboration.configure({ document: ydoc, field: 'default' }),
     ],
     editorProps: {
-      attributes: { spellcheck: 'true', autocapitalize: 'sentences', autocorrect: 'on' },
+      // spellcheck, autocapitalize y autocorrect los pone ModosNota (cambian en el modo código).
       // Deja margen abajo para que el cursor no quede tapado por la barra de formato.
       scrollMargin: { top: 24, bottom: 120, left: 0, right: 0 },
       scrollThreshold: { top: 24, bottom: 120, left: 0, right: 0 },
@@ -1632,6 +1635,212 @@ export function toggleCasillas(editor) {
   return true;
 }
 
+/* ---------- Numeración de renglones y modo código (v0.7.0) ---------- */
+// Se prenden por nota desde main.js con setModos(editor, { lang, nros }). El contenido no cambia: el resaltado y los
+// números son decoraciones (los otros dispositivos y las versiones viejas de la app ven el mismo texto de siempre).
+export const modosKey = new PluginKey('modosNota');
+const MAX_RESALTAR = 200000;  // caracteres; más allá no se resalta
+const GRANDE = 30000;         // desde este tamaño, el resaltado espera a que se deje de escribir
+
+// Texto para resaltar: cada bloque de texto es un renglón, y cada salto de línea (Shift + Enter) también; las tablas
+// cortan y no se resaltan. pos[i] = posición en el documento del carácter i del texto.
+function textoParaResaltar(doc) {
+  let text = '';
+  const pos = [];
+  doc.descendants((node, p) => {
+    if (text.length > MAX_RESALTAR) return false;
+    if (node.type.name === 'table') { text += '\n'; pos.push(p); return false; }
+    if (!node.isTextblock) return true;
+    node.forEach((ch, off) => {
+      const at = p + 1 + off;
+      if (ch.isText) { text += ch.text; for (let i = 0; i < ch.text.length; i++) pos.push(at + i); }
+      else { text += ch.type.name === 'hardBreak' ? '\n' : '￼'; pos.push(at); }
+    });
+    text += '\n';
+    pos.push(p + node.nodeSize - 1);
+    return false;
+  });
+  return { text, pos };
+}
+
+// Numeración: cada bloque de texto fuera de las tablas (párrafo, título, renglón de una lista o de una casilla) es un
+// renglón, como en Notepad++ con el ajuste de línea activado (un renglón largo que se corta en pantalla lleva un solo
+// número). Un salto de línea (Shift + Enter) empieza un renglón nuevo. Las imágenes y las tablas no cuentan.
+const nroWidget = (n) => () => {
+  const s = document.createElement('span');
+  s.className = 'nro-br';
+  s.textContent = String(n);
+  s.contentEditable = 'false';
+  return s;
+};
+function numerar(doc, decos) {
+  let n = 0;
+  doc.descendants((node, p) => {
+    if (node.type.name === 'table') return false;
+    if (!node.isTextblock) return true;
+    decos.push(Decoration.node(p, p + node.nodeSize, { 'data-nro': String(++n) }));
+    node.forEach((ch, off) => {
+      if (ch.type.name === 'hardBreak') {
+        n++;
+        decos.push(Decoration.widget(p + 1 + off + 1, nroWidget(n), { side: -1, key: `nro${n}`, ignoreSelection: true, marks: [] }));
+      }
+    });
+    return false;
+  });
+  return n;
+}
+
+function calcularModos(doc, lang, nros) {
+  const decos = [];
+  const total = nros ? numerar(doc, decos) : 0;
+  if (lang) {
+    const { text, pos } = textoParaResaltar(doc);
+    for (const [a, b, c] of resaltar(text.length > MAX_RESALTAR ? text.slice(0, MAX_RESALTAR) : text, lang)) {
+      const from = pos[a];
+      const to = pos[b - 1] + 1;
+      if (to > from) decos.push(Decoration.inline(from, to, { class: `tk-${c}` }));
+    }
+  }
+  return { lang, nros, total, deco: DecorationSet.create(doc, decos), pend: false };
+}
+
+const enCodigo = (state) => !!modosKey.getState(state)?.lang;
+
+// Enter en el modo código: el renglón nuevo empieza con la sangría del actual (y una más si el renglón abre un bloque:
+// «{», «(», «[», «:» en Python, una etiqueta en HTML). En listas, casillas y tablas, Enter hace lo de siempre.
+function enterConSangria(editor) {
+  const { state, view } = editor;
+  const st = modosKey.getState(state);
+  if (!st?.lang) return false;
+  const sel = state.selection;
+  if (!(sel instanceof TextSelection) || sel.$from.parent.type.name !== 'paragraph' || sel.$from.parent !== sel.$to.parent) return false;
+  if (ancestor(sel.$from, ['listItem', 'taskItem', 'tableCell', 'tableHeader'])) return false;
+  const $f = sel.$from;
+  const antes = $f.parent.textBetween(0, $f.parentOffset, '\n', '\n');
+  const sangria = sangriaSiguiente(antes.slice(antes.lastIndexOf('\n') + 1), st.lang);
+  if (!sangria) return false;
+  const tr = state.tr;
+  if (!sel.empty) tr.delete(sel.from, sel.to);
+  tr.split(tr.mapping.map(sel.from));
+  tr.insertText(sangria);
+  view.dispatch(tr.scrollIntoView());
+  return true;
+}
+
+// Las reglas de escritura de Tiptap («# » → título, «- » → lista, «**x**» → negrita…) molestan al escribir código
+// (un comentario de Python se volvería título). En el modo código se saltean; al copiar, los renglones van separados
+// por un solo salto de línea (no por un renglón vacío, como en el texto común).
+function adaptarPlugins(editor) {
+  for (const p of editor.state.plugins) {
+    const props = p.props;
+    if (props.__modos) continue;
+    if (p.spec.isInputRules) {
+      props.__modos = true;
+      const { handleTextInput, handleKeyDown, handleDOMEvents } = props;
+      if (handleTextInput) props.handleTextInput = (view, ...a) => (enCodigo(view.state) ? false : handleTextInput(view, ...a));
+      if (handleKeyDown) props.handleKeyDown = (view, ...a) => (enCodigo(view.state) ? false : handleKeyDown(view, ...a));
+      const ce = handleDOMEvents?.compositionend;
+      if (ce) props.handleDOMEvents = { ...handleDOMEvents, compositionend: (view, ...a) => (enCodigo(view.state) ? false : ce(view, ...a)) };
+    } else if (typeof p.key === 'string' && p.key.startsWith('clipboardTextSerializer$') && props.clipboardTextSerializer) {
+      props.__modos = true;
+      const orig = props.clipboardTextSerializer;
+      props.clipboardTextSerializer = (slice, view) => {
+        if (!enCodigo(editor.state)) return orig(slice, view);
+        const { ranges } = editor.state.selection;
+        const from = Math.min(...ranges.map((r) => r.$from.pos));
+        const to = Math.max(...ranges.map((r) => r.$to.pos));
+        return editor.state.doc.textBetween(from, to, '\n', (leaf) => (leaf.type.name === 'hardBreak' ? '\n' : ''));
+      };
+    }
+  }
+}
+
+const ModosNota = Extension.create({
+  name: 'modosNota',
+  priority: 1000,  // antes que las listas, las tablas y el Enter común
+  addProseMirrorPlugins() {
+    const ref = { view: null, timer: 0 };
+    const programar = () => {
+      clearTimeout(ref.timer);
+      const v = ref.view;
+      if (!v) return;
+      ref.timer = setTimeout(() => {
+        const w = ref.view;
+        if (!w || w.isDestroyed || w.composing || !modosKey.getState(w.state)?.pend) return;
+        w.dispatch(w.state.tr.setMeta(modosKey, {}).setMeta('addToHistory', false));
+      }, v.state.doc.content.size > GRANDE ? 300 : 30);
+    };
+    return [new Plugin({
+      key: modosKey,
+      state: {
+        init: () => ({ lang: '', nros: false, total: 0, deco: DecorationSet.empty, pend: false }),
+        apply: (tr, v, _old, state) => {
+          const meta = tr.getMeta(modosKey);
+          if (!meta && !tr.docChanged) return v;
+          let { lang, nros } = v;
+          if (meta && 'lang' in meta) lang = meta.lang || '';
+          if (meta && 'nros' in meta) nros = !!meta.nros;
+          if (!lang && !nros) return { lang, nros, total: 0, deco: DecorationSet.empty, pend: false };
+          // Mientras el teclado está componiendo una palabra (Android) o en notas muy largas, el resaltado se corre
+          // con el texto y se vuelve a calcular al terminar (cambiarlo en medio de la composición confunde al teclado).
+          if (!meta && lang && (ref.view?.composing || state.doc.content.size > GRANDE)) {
+            return { ...v, deco: v.deco.map(tr.mapping, tr.doc), pend: true };
+          }
+          return calcularModos(state.doc, lang, nros);
+        },
+      },
+      view: (view) => {
+        ref.view = view;
+        return {
+          update: (v) => { if (modosKey.getState(v.state)?.pend) programar(); },
+          destroy: () => { clearTimeout(ref.timer); ref.view = null; },
+        };
+      },
+      props: {
+        decorations: (state) => modosKey.getState(state)?.deco,
+        attributes: (state) => {
+          const m = modosKey.getState(state) || {};
+          const a = m.lang
+            ? { spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', translate: 'no', class: `modo-codigo lang-${m.lang}` }
+            : { spellcheck: 'true', autocapitalize: 'sentences', autocorrect: 'on' };
+          if (m.nros) {
+            a.class = `${a.class || ''} con-nros`.trim();
+            a.style = `--nro-dig:${Math.max(2, String(m.total || 1).length)}`;
+          }
+          return a;
+        },
+        handleDOMEvents: {
+          compositionend: (view) => { if (modosKey.getState(view.state)?.pend) programar(); return false; },
+        },
+        // Pegar en el modo código: como texto, un renglón por línea (con los renglones vacíos y las tabulaciones).
+        handlePaste: (view, event) => {
+          if (!enCodigo(view.state)) return false;
+          const text = event.clipboardData?.getData('text/plain');
+          if (!text) return false;
+          const sel = view.state.selection;
+          if (sel instanceof CellSelection || ancestor(sel.$from, ['tableCell', 'tableHeader'])) return false;
+          const { schema } = view.state;
+          const lines = text.replace(/\r\n?/g, '\n').split('\n');
+          const nodes = lines.map((l) => schema.nodes.paragraph.create(null, l ? schema.text(l) : null));
+          view.dispatch(view.state.tr.replaceSelection(new Slice(Fragment.from(nodes), 1, 1)).scrollIntoView());
+          return true;
+        },
+      },
+    })];
+  },
+  addKeyboardShortcuts() {
+    return { Enter: () => enterConSangria(this.editor) };
+  },
+  onCreate() { adaptarPlugins(this.editor); },
+});
+
+export function setModos(editor, patch) {
+  if (!editor || editor.isDestroyed) return;
+  adaptarPlugins(editor);
+  editor.view.dispatch(editor.state.tr.setMeta(modosKey, patch).setMeta('addToHistory', false));
+}
+export const modosDe = (editor) => (editor && !editor.isDestroyed && modosKey.getState(editor.state)) || { lang: '', nros: false, total: 0 };
+
 // Comandos de la barra de formato.
 export function runCommand(editor, cmd) {
   const c = editor.chain().focus();
@@ -1644,6 +1853,8 @@ export function runCommand(editor, cmd) {
     case 'bulletList': return c.toggleBulletList().run();
     case 'orderedList': return c.toggleOrderedList().run();
     case 'taskList': return toggleCasillas(editor);
+    case 'indent': editor.view.focus(); return indentLines(editor.state, editor.view.dispatch);
+    case 'outdent': editor.view.focus(); return outdentLines(editor.state, editor.view.dispatch);
     case 'heading': {
       // Ciclo: párrafo → Título 1 → Título 2 → párrafo
       if (editor.isActive('heading', { level: 1 })) return c.setHeading({ level: 2 }).run();

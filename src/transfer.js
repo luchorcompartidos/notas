@@ -202,7 +202,14 @@ function blocksToMd(nodes, depth = 0) {
   return out;
 }
 
+const MD_FENCE = { js: 'javascript', html: 'html', css: 'css', json: 'json', python: 'python', sql: 'sql' };
 export function toMarkdown(note) {
+  // Nota en modo código (v0.7.0): el texto tal cual, dentro de un bloque ```lenguaje (sin quitar renglones vacíos).
+  if (note.code) {
+    const code = blocksToText(note.json?.content).join('\n').replace(/\n+$/, '');
+    const fence = /```/.test(code) ? '~~~~' : '```';
+    return `${note.title ? `# ${note.title}\n\n` : ''}${fence}${MD_FENCE[note.code] || ''}\n${code}\n${fence}\n`;
+  }
   const body = blocksToMd(note.json?.content).join('\n').replace(/\n{3,}/g, '\n\n').trim();
   return note.title ? `# ${note.title}\n\n${body}\n` : `${body}\n`;
 }
@@ -239,20 +246,21 @@ export async function toDocx(notes) {
   const H_DOCX = { left: AlignmentType.LEFT, center: AlignmentType.CENTER, right: AlignmentType.RIGHT, justify: AlignmentType.JUSTIFIED };
   const V_DOCX = { top: VerticalAlign.TOP, middle: VerticalAlign.CENTER, bottom: VerticalAlign.BOTTOM };
   let listInstance = 0;
+  let mono = null;  // nota en modo código (v0.7.0): letra de ancho fijo
   const runs = (nodes) => (nodes || []).flatMap((n) => {
     if (n.type === 'hardBreak') return [new TextRun({ text: '', break: 1 })];
     if (n.type !== 'text') return runs(n.content);
     const marks = (n.marks || []).map((m) => m.type);
     // Tabulaciones (Tab en la PC, v0.6.3): en Word van como tabulación de verdad.
     const tabbed = n.text.includes('\t') ? { children: n.text.split('\t').flatMap((t, i) => (i ? [new Tab(), t] : [t])).filter((x) => x !== '') } : { text: n.text };
-    const opts = { ...tabbed, bold: marks.includes('bold'), italics: marks.includes('italic'), strike: marks.includes('strike'), underline: marks.includes('underline') ? {} : undefined };
+    const opts = { ...tabbed, bold: marks.includes('bold'), italics: marks.includes('italic'), strike: marks.includes('strike'), underline: marks.includes('underline') ? {} : undefined, ...(mono || {}) };
     const link = (n.marks || []).find((m) => m.type === 'link');
     return link ? [new ExternalHyperlink({ link: link.attrs.href, children: [new TextRun({ ...opts, style: 'Hyperlink' })] })] : [new TextRun(opts)];
   });
   const blocks = async (nodes, depth = 0, alignment) => {
     const out = [];
     for (const n of nodes || []) {
-      if (n.type === 'paragraph') out.push(new Paragraph({ children: runs(n.content), alignment, indent: depth ? { left: depth * 360 } : undefined }));
+      if (n.type === 'paragraph') out.push(new Paragraph({ children: runs(n.content), alignment, indent: depth ? { left: depth * 360 } : undefined, spacing: mono ? { after: 0, line: 240 } : undefined }));
       else if (n.type === 'heading') out.push(new Paragraph({ heading: n.attrs?.level === 1 ? HeadingLevel.HEADING_1 : HeadingLevel.HEADING_2, alignment, children: runs(n.content) }));
       else if (n.type === 'blockquote') out.push(...(await blocks(n.content, depth + 1)));
       else if (n.type === 'horizontalRule') out.push(new Paragraph({ border: { bottom: { style: 'single', size: 6, color: 'BBBBBB', space: 4 } }, children: [] }));
@@ -311,8 +319,11 @@ export async function toDocx(notes) {
   };
   const children = [];
   for (const [i, note] of notes.entries()) {
+    mono = null;
     children.push(new Paragraph({ heading: HeadingLevel.TITLE, pageBreakBefore: i > 0, children: [new TextRun(note.title || 'Sin título')] }));
+    mono = note.code ? { font: 'Consolas', size: 19 } : null;
     children.push(...(await blocks(note.json?.content)));
+    mono = null;
   }
   const doc = new Document({
     creator: 'Notas',
@@ -331,8 +342,9 @@ export async function toPdf(notes) {
   const M = 18; const W = 210 - M * 2; const H = 297;
   let y = M;
   const ensure = (h) => { if (y + h > H - M) { pdf.addPage(); y = M; } };
+  let face = 'helvetica';  // 'courier' en las notas en modo código (v0.7.0)
   const write = (text, { size = 11, style = 'normal', indent = 0, after = 2, box = null, color = 20 } = {}) => {
-    pdf.setFont('helvetica', style); pdf.setFontSize(size); pdf.setTextColor(color);
+    pdf.setFont(face, style); pdf.setFontSize(size); pdf.setTextColor(color);
     const lh = size * 0.42;
     const lines = pdf.splitTextToSize(pdfSafe(text) || ' ', W - indent - (box !== null ? 6 : 0));
     lines.forEach((line, i) => {
@@ -350,7 +362,7 @@ export async function toPdf(notes) {
     for (const n of nodes || []) {
       const ind = depth * 6;
       const style = (n.content || []).every((t) => (t.marks || []).some((m) => m.type === 'bold')) && n.content?.length ? 'bold' : 'normal';
-      if (n.type === 'paragraph') write(inline(n), { indent: ind, style });
+      if (n.type === 'paragraph') write(inline(n), face === 'courier' ? { indent: ind, style, size: 9.5, after: 0.4 } : { indent: ind, style });
       else if (n.type === 'heading') { y += 2; write(inline(n), { size: n.attrs?.level === 1 ? 16 : 13.5, style: 'bold', after: 2.5 }); }
       else if (n.type === 'blockquote') await blocks(n.content, depth + 1);
       else if (n.type === 'horizontalRule') { ensure(4); pdf.setDrawColor(180); pdf.line(M, y, M + W, y); y += 4; }
@@ -477,8 +489,11 @@ export async function toPdf(notes) {
   };
   for (const [i, note] of notes.entries()) {
     if (i > 0) { pdf.addPage(); y = M; }
+    face = 'helvetica';
     write(note.title || 'Sin título', { size: 20, style: 'bold', after: 4 });
+    face = note.code ? 'courier' : 'helvetica';
     await blocks(note.json?.content);
+    face = 'helvetica';
   }
   return pdf.output('blob');
 }

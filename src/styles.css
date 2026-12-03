@@ -181,6 +181,44 @@ svg { fill: currentColor; display: block; }
   border-left: 2px solid var(--on-primary); border-bottom: 2px solid var(--on-primary); transform: rotate(-45deg);
 }
 
+/* ===== Numeración de renglones y modo código (v0.7.0) ===== */
+/* Números en el margen izquierdo: ::before de cada renglón (atributo data-nro que pone el editor) y un <span> después
+   de cada salto de línea. position:absolute sin «top» = quedan a la altura del primer renglón de cada bloque. */
+.ProseMirror.con-nros { position: relative; padding-left: calc(var(--nro-dig, 2) * 7.5px + 16px); --lh: 24.8px; }
+.ProseMirror.con-nros h1 { --lh: 31.2px; }
+.ProseMirror.con-nros h2 { --lh: 25.65px; }
+.ProseMirror.con-nros [data-nro]:not(.is-editor-empty)::before, .ProseMirror.con-nros .nro-br {
+  content: attr(data-nro); position: absolute; left: 0; width: calc(var(--nro-dig, 2) * 7.5px + 4px);
+  text-align: right; font: 400 12px/var(--lh) ui-monospace, 'Roboto Mono', 'Droid Sans Mono', monospace;
+  color: var(--on-surface-variant); opacity: .7; text-decoration: none; font-style: normal;
+  pointer-events: none; -webkit-user-select: none; user-select: none;
+}
+.ProseMirror.con-nros::after {
+  content: ""; position: absolute; top: 0; bottom: 0; left: calc(var(--nro-dig, 2) * 7.5px + 9px);
+  border-left: 1px solid var(--outline-variant); pointer-events: none;
+}
+.ProseMirror.modo-codigo {
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, 'Roboto Mono', 'Droid Sans Mono', 'Liberation Mono', monospace;
+  font-size: 14px; line-height: 1.5; font-variant-ligatures: none;
+}
+.ProseMirror.modo-codigo.con-nros { --lh: 21px; }
+.ProseMirror.modo-codigo p { margin: 0; }
+.ProseMirror .tk-c { color: #6E7781; font-style: italic; }
+.ProseMirror .tk-s { color: #0A3069; }
+.ProseMirror .tk-k { color: #CF222E; }
+.ProseMirror .tk-l, .ProseMirror .tk-n { color: #0550AE; }
+.ProseMirror .tk-f, .ProseMirror .tk-d { color: #8250DF; }
+.ProseMirror .tk-t { color: #116329; }
+.ProseMirror .tk-a { color: #953800; }
+[data-scheme="dark"] .ProseMirror .tk-c { color: #8B949E; }
+[data-scheme="dark"] .ProseMirror .tk-s { color: #A5D6FF; }
+[data-scheme="dark"] .ProseMirror .tk-k { color: #FF7B72; }
+[data-scheme="dark"] .ProseMirror .tk-l, [data-scheme="dark"] .ProseMirror .tk-n { color: #79C0FF; }
+[data-scheme="dark"] .ProseMirror .tk-f, [data-scheme="dark"] .ProseMirror .tk-d { color: #D2A8FF; }
+[data-scheme="dark"] .ProseMirror .tk-t { color: #7EE787; }
+[data-scheme="dark"] .ProseMirror .tk-a { color: #FFA657; }
+.chip.chip-code { font-family: ui-monospace, 'Roboto Mono', 'Droid Sans Mono', monospace; }
+
 /* Barra de formato: siempre justo arriba del teclado */
 .toolbar {
   position: absolute; left: 0; right: 0; bottom: var(--kb);

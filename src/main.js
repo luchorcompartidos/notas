@@ -11,8 +11,9 @@ import {
   selState, cellAtDom, startSelection, endSelection, updateSelection, dragSelection, selectionInfo, selApplyAttrs, selCommonAttrs,
   selToggleMark, selClear, selCopy, selPaste, selDeleteLines, getCellClip,
   selMerge, selSplit, cellMergeInfo, mergeCursor, splitCursor,
-  isAudioSrc, formatDuration, insertAudioAfter, fixAudioDuration,
+  isAudioSrc, formatDuration, insertAudioAfter, fixAudioDuration, setModos, modosDe,
 } from './editor.js';
+import { LENGUAJES, nombreLenguaje, esLenguaje } from './codigo.js';
 import { colName, listText } from './seleccion.js';
 import { voiceSupport, voiceAudioSupport, startDictation, VOICE_MESSAGES } from './voz.js';
 import { parseVoiceDate, splitKeyword } from './fechas-voz.js';
@@ -824,8 +825,10 @@ function paintEditorChrome() {
   const ls = noteLabels(c);
   const chips = $('#note-chips');
   chips.innerHTML = (fs.length ? `<button class="chip ripple" id="chip-folders">${icon('folder')}<span>${fs.length === 1 ? esc(folderPath(fs[0])) : `En ${fs.length} carpetas`}</span></button>` : '')
-    + ls.map((id) => { const l = labelById(id); return `<button class="chip ripple" data-label-chip="1"><i class="dot" style="background:${esc(l.color || '#757575')}"></i><span>${esc(l.name)}</span></button>`; }).join('');
-  chips.hidden = !fs.length && !ls.length;
+    + ls.map((id) => { const l = labelById(id); return `<button class="chip ripple" data-label-chip="1"><i class="dot" style="background:${esc(l.color || '#757575')}"></i><span>${esc(l.name)}</span></button>`; }).join('')
+    + (c.codeLang ? `<button class="chip chip-code ripple" id="chip-code" title="Modo código: tocá para cambiar el lenguaje">&lt;/&gt; ${esc(nombreLenguaje(c.codeLang))}</button>` : '');
+  chips.hidden = !fs.length && !ls.length && !c.codeLang;
+  chips.querySelector('#chip-code')?.addEventListener('click', (e) => { if (!trashed && !viewOnly) openCodeMenu(e.currentTarget); });
   chips.querySelector('#chip-folders')?.addEventListener('click', () => showOccurrences(c.id));
   chips.querySelectorAll('[data-label-chip]').forEach((b) => b.addEventListener('click', () => openPicker([c.id], 'labels')));
 
@@ -899,6 +902,21 @@ async function openNote(id, { push = true, isNew = false, meta = {} } = {}) {
     },
   });
   if (c.trashed || myRole(noteById(c.id)) === 'view') editor.setEditable(false);
+  // v0.7.0: modo código (de la nota, en su documento Yjs: lo ven todos y se sincroniza solo) y numeración de
+  // renglones (personal, en users/{uid}/meta). Las versiones viejas de la app ignoran el mapa «ajustes».
+  c.ajustes = session.ydoc.getMap('ajustes');
+  c.codeLang = codeLangOf(c.ajustes);
+  c.ajustesObserver = () => {
+    const l = codeLangOf(c.ajustes);
+    if (l === c.codeLang || state.current !== c) return;
+    c.codeLang = l;
+    setModos(editor, { lang: l });
+    paintEditorChrome();
+    updateToolbar(editor);
+  };
+  c.ajustes.observe(c.ajustesObserver);
+  setModos(editor, { lang: c.codeLang, nros: !!noteById(id)?.lineNumbers });
+  if (c.codeLang) paintEditorChrome();
   $('#link-previews').dataset.urls = '';
   scheduleLinkPreviews(400);
   setTimeout(() => migrateInlineImages(id), 1500);
@@ -935,6 +953,7 @@ async function closeSession() {
   $('#link-previews').dataset.urls = '';
   clearTimeout(linkTimer);
   if (c.titleObserver) c.session?.titleText.unobserve(c.titleObserver);
+  if (c.ajustesObserver) c.ajustes?.unobserve(c.ajustesObserver);
   if (c.session && !(empty && c.isNew)) maybeSaveVersion(c, c.session);
   c.session?.destroy();
   state.current = null;
@@ -1008,6 +1027,7 @@ function updateToolbar(ed) {
     b.classList.toggle('active', isActive(ed, cmd));
     if (cmd === 'undo') b.disabled = !ed.can().undo();
     if (cmd === 'redo') b.disabled = !ed.can().redo();
+    if (cmd === 'indent' || cmd === 'outdent') b.hidden = !modosDe(ed).lang;
   });
   updateTableBar(ed);
 }
@@ -2928,6 +2948,8 @@ function bindEditorUi() {
       ...(c.template ? [] : [noteById(c.id)?.hidden
         ? { label: 'Mostrar en la pantalla principal', onClick: () => hideNotes([c.id], false) }
         : { label: 'Ocultar de la pantalla principal', onClick: () => hideNotes([c.id], true) }]),
+      { label: 'Numerar renglones', checked: !!modosDe(editor).nros, onClick: () => toggleLineNumbers(c) },
+      { label: c.codeLang ? `Modo código: ${nombreLenguaje(c.codeLang)}…` : 'Modo código (resaltar)…', disabled: !canEditNote(c.id), onClick: () => openCodeMenu($('#btn-menu-editor')) },
       { label: 'Estadísticas e Info de la nota', onClick: () => showNoteStats(c.id) },
       { label: 'Historial de versiones', onClick: () => showVersions(c.id) },
       { label: 'Enviar… (a través de →)', onClick: () => openSendSheet([c.id]) },
@@ -2952,6 +2974,37 @@ function bindEditorUi() {
     const a = document.activeElement;
     if (a && $('#sheet').classList.contains('open') && $('#sheet').contains(a)) setTimeout(() => a.scrollIntoView({ block: 'center' }), 80);
   });
+}
+
+/* ---------- Numeración de renglones y modo código (v0.7.0) ---------- */
+const codeLangOf = (map) => { const v = map?.get('codigo'); return esLenguaje(v) ? v : ''; };
+
+// Numeración: se prende por nota y es personal (como el color o la marca de fijada).
+function toggleLineNumbers(c) {
+  if (!editor || state.current !== c) return;
+  const on = !modosDe(editor).nros;
+  setModos(editor, { nros: on });
+  const n = noteById(c.id);
+  if (n) n.lineNumbers = on;
+  state.repo.setMeta(c.id, { lineNumbers: on });
+  snackbar(on ? 'Renglones numerados (solo para vos, en esta nota)' : 'Numeración de renglones desactivada');
+}
+
+// Modo código: letra de ancho fijo, sin corrector y con resaltado. Es de la nota: lo ven todos los que la comparten.
+function openCodeMenu(anchor) {
+  const c = state.current;
+  if (!c || !editor || !c.ajustes) return;
+  openMenu(anchor || $('#btn-menu-editor'), [
+    { label: 'Desactivado (texto común)', checked: !c.codeLang, onClick: () => setCodeLang(c, '') },
+    { divider: true },
+    ...LENGUAJES.map(([k, name]) => ({ label: name, checked: c.codeLang === k, onClick: () => setCodeLang(c, k) })),
+  ]);
+}
+function setCodeLang(c, lang) {
+  if (state.current !== c || !c.ajustes || !canEditNote(c.id) || lang === c.codeLang) return;
+  if (lang) c.ajustes.set('codigo', lang); else c.ajustes.delete('codigo');
+  c.ajustesObserver?.();
+  snackbar(lang ? `Modo código: ${nombreLenguaje(lang)} (sin corrector; Enter mantiene la sangría)` : 'Modo código desactivado');
 }
 
 // Eliminar = mandar a la papelera (es personal; la nota no se borra para otros).
@@ -5777,15 +5830,16 @@ const EXPORTS = [
 
 // Contenido completo de una nota (con las imágenes resueltas)
 async function noteForExport(n) {
-  let json; let title = n.title || '';
+  let json; let title = n.title || ''; let code = '';
   if (state.current?.id === n.id && editor) {
-    json = editor.getJSON(); title = $('#note-title').value || title;
+    json = editor.getJSON(); title = $('#note-title').value || title; code = state.current.codeLang || '';
   } else {
     const s = state.repo.session(n.id, () => {});
     try {
       await s.ready();
       json = yXmlFragmentToProsemirrorJSON(s.fragment);
       title = s.titleText.toString() || title;
+      code = codeLangOf(s.ydoc.getMap('ajustes'));
     } finally { s.destroy(); }
     if (!json?.content?.length && n.legacy) {
       json = typeof n.legacy === 'string' ? generateJSON(n.legacy, contentExtensions()) : n.legacy;
@@ -5793,7 +5847,7 @@ async function noteForExport(n) {
   }
   json = await resolveImages(JSON.parse(JSON.stringify(json || { type: 'doc', content: [] })), resolveImage);
   return {
-    title, json, color: n.color || 'default', pinned: !!n.pinned, archived: !!n.archived,
+    title, json, code, color: n.color || 'default', pinned: !!n.pinned, archived: !!n.archived,
     labels: noteLabels(n).map((id) => labelById(id)?.name).filter(Boolean),
     folders: noteFolders(n).map((id) => folderPath(id)),
     created: n.created || null, updated: n.updated || null,
