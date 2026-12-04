@@ -1515,7 +1515,7 @@ export function createEditor(element, { ydoc, onUpdate, onState, onCreate, remin
     // remote = el cambio llegó de otro dispositivo (no hace falta volver a guardar el resumen)
     onUpdate: ({ editor, transaction }) => onUpdate(editor, !!transaction.getMeta(ySyncPluginKey)?.isChangeOrigin),
     onCreate: ({ editor }) => onCreate?.(editor),
-    onTransaction: ({ editor }) => onState(editor),
+    onTransaction: ({ editor, transaction }) => onState(editor, transaction),
   });
 }
 
@@ -2181,14 +2181,28 @@ const ModosNota = Extension.create({
 // Modo «Texto de WhatsApp» (v0.7.4): las marcas (*, _, ~, ```, `, «> ») se esconden como en WhatsApp, salvo en los
 // renglones donde está el cursor (o lo elegido), para poder editarlas. Una sola clase en esos renglones (wa-cur); el
 // CSS hace el resto. Sin cursor (nota de solo lectura) se ve todo como en WhatsApp.
+// v0.7.6: con algo elegido (arrastrando las manijas en el celular, el mouse o Shift + flechas) los renglones con las
+// marcas a la vista quedan como estaban con el cursor: si cambiaran al pasar por cada renglón, sus marcas aparecerían
+// y el texto se correría debajo del dedo (la selección saltaba). Se recalculan al volver a quedar solo el cursor.
+const renglonWaKey = new PluginKey('renglonWhatsApp');
 function pluginRenglonWhatsApp() {
   let ver = null;
   return new Plugin({
-    key: new PluginKey('renglonWhatsApp'),
+    key: renglonWaKey,
+    state: {
+      init: (_c, state) => ({ from: state.selection.from, to: state.selection.to }),
+      apply: (tr, v, _old, state) => {
+        const sel = state.selection;
+        if (sel.empty) return v.from === sel.from && v.to === sel.to ? v : { from: sel.from, to: sel.to };
+        if (!tr.docChanged) return v;
+        const max = state.doc.content.size;
+        return { from: Math.min(max, tr.mapping.map(v.from, -1)), to: Math.min(max, tr.mapping.map(v.to, 1)) };
+      },
+    },
     props: {
       decorations(state) {
         if (!esWhatsApp(modosKey.getState(state)?.lang) || !ver?.editable) return null;
-        const { from, to } = state.selection;
+        const { from, to } = renglonWaKey.getState(state);
         const decos = [];
         state.doc.nodesBetween(from, to, (node, pos) => {
           if (decos.length > 300) return false;

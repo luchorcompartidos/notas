@@ -901,7 +901,8 @@ async function openNote(id, { push = true, isNew = false, meta = {} } = {}) {
     onUpdate: (ed, remote) => { if (!remote) { markDirty(); checkCasillaReminders(); } scheduleLinkPreviews(); },
     reminderIds: reminderItemIds,
     resolveImage,
-    onState: (ed) => updateToolbar(ed),
+    // v0.7.6: si solo cambió la selección (p. ej. arrastrando las manijas), la barra se actualiza una vez por cuadro.
+    onState: (ed, tr) => { if (tr && tr.selectionSet && !tr.docChanged && !tr.storedMarksSet) toolbarEnCuadro(ed); else updateToolbar(ed); },
     onCreate: (ed) => {
       if (needsSeed && c.legacy) {
         setTimeout(() => {
@@ -1031,7 +1032,13 @@ async function saveSummaryNow() {
   state.repo.saveSummary(c.id, patch);
 }
 
+let toolbarRaf = 0;
+function toolbarEnCuadro(ed) {
+  if (toolbarRaf) return;
+  toolbarRaf = requestAnimationFrame(() => { toolbarRaf = 0; if (ed === editor && !ed.isDestroyed) updateToolbar(ed); });
+}
 function updateToolbar(ed) {
+  if (toolbarRaf) { cancelAnimationFrame(toolbarRaf); toolbarRaf = 0; }
   const c = state.current;
   if (c && c.codeLang && ed === editor && errKey(ed) !== c.errKey) paintEditorChrome();
   document.querySelectorAll('#toolbar [data-cmd]').forEach((b) => {
@@ -3105,8 +3112,19 @@ function bindEditorUi() {
     $(s).addEventListener('scroll', () => $(a).classList.toggle('scrolled', $(s).scrollTop > 2), { passive: true });
   });
 
-  window.addEventListener('kbchange', () => {
-    if (state.view === 'editor' && editor?.isFocused) setTimeout(() => editor?.commands.scrollIntoView(), 60);
+  // Al abrirse el teclado, que el cursor no quede tapado. v0.7.6: solo con el cursor (no con algo elegido: en Android,
+  // mantener apretado para elegir abre el teclado y este desplazamiento movía la nota debajo del dedo mientras se
+  // arrastraban las manijas) y solo mientras se abre (el aviso llega varias veces seguidas: se espera al último; los
+  // que llegan después, con el teclado ya abierto, no mueven la nota).
+  let kbAbierto = false; let kbDesde = 0; let kbTimer = 0;
+  window.addEventListener('kbchange', (e) => {
+    const abierto = !!e.detail?.open;
+    if (abierto && !kbAbierto) kbDesde = Date.now();
+    kbAbierto = abierto;
+    clearTimeout(kbTimer);
+    if (abierto && Date.now() - kbDesde < 1500 && state.view === 'editor' && editor?.isFocused && editor.state.selection.empty) {
+      kbTimer = setTimeout(() => { if (editor && !editor.isDestroyed && editor.state.selection.empty) editor.commands.scrollIntoView(); }, 80);
+    }
     // Campos de un panel (correo y contraseña): que el teclado no los tape
     const a = document.activeElement;
     if (a && $('#sheet').classList.contains('open') && $('#sheet').contains(a)) setTimeout(() => a.scrollIntoView({ block: 'center' }), 80);
