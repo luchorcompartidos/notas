@@ -32,7 +32,8 @@ import {
   REPEATS, SNOOZE_MIN, nextOccurrence, formatWhen, initNativeReminders, ensureNativePermissions,
   syncNative, syncWeb, askWebNotifications, showWebNotification,
 } from './reminders.js';
-import { initNative, setStatusBar, haptic, minimizeApp, isNative, listenIntents, clipboardWrite, clipboardRead, hideKeyboard, clipboardWriteImage, saveImageToGallery, pinDictateShortcut } from './native.js';
+import { initNative, setStatusBar, haptic, minimizeApp, isNative, listenIntents, clipboardWrite, clipboardRead, hideKeyboard, clipboardWriteImage, saveImageToGallery, pinDictateShortcut, apkUpdater, onAppResume } from './native.js';
+import { createUpdater, UPDATE_PREF_KEY, UPDATE_MODES, INTERVAL as UPDATE_INTERVAL } from './actualizar.js';
 import { APP_VERSION, CHANGELOG_URL, getLatestRelease, isNewer, formatDate } from './version.js';
 import { applyTextDiff, pendingList, flushNote, lastVerified } from './sync.js';
 import { CloudRepo, LocalRepo, orgId } from './repo.js';
@@ -3276,8 +3277,10 @@ function showVersion() {
     <p class="sheet-text">${isNative ? 'App Android' : 'Versión web'} · tablas dentro de las notas</p>
     ${deviceInfo() ? `<p class="sheet-text">Equipo: ${esc(deviceInfo())}</p>` : ''}
     <p class="sheet-text">Archivo más reciente de la Release${r?.tag ? ` ${esc(r.tag)}` : ''}: <strong>${formatDate(r?.fileDate)}</strong></p>
-    <a class="text-btn" href="${CHANGELOG_URL}" target="_blank" rel="noopener">Ver Changelog</a>
-  `);
+    <div class="sheet-actions"><a class="text-btn" href="${CHANGELOG_URL}" target="_blank" rel="noopener">Ver Changelog</a><span class="spacer"></span><button class="text-btn ripple" id="ver-upd-now">Buscar actualizaciones</button></div>
+  `, (body) => {
+    body.querySelector('#ver-upd-now').addEventListener('click', () => { closeOverlays(); checkUpdatesNow(); });
+  });
 }
 $('#btn-version').addEventListener('click', showVersion);
 
@@ -4060,20 +4063,44 @@ function maybeWelcome() {
   state.repo.setMeta(id, { pinned: true });
 }
 
-/* ---------- Actualizaciones ---------- */
-async function checkUpdates() {
-  state.release = await getLatestRelease();
-  const r = state.release;
-  if (!r || !isNewer(r.tag)) return;
-  $('#update-text').textContent = isNative
-    ? `Hay una versión nueva (${r.tag}) del instalador.`
-    : `Hay una versión nueva (${r.tag}), recargá.`;
-  $('#update-action').textContent = isNative ? 'Descargar' : 'Recargar';
-  $('#update-action').onclick = () => {
-    if (isNative && r.apk) window.open(r.apk, '_blank');
-    else location.reload();
-  };
-  $('#update-banner').hidden = false;
+/* ---------- Actualizaciones (v0.7.5: al abrir, al volver a la app y cada media hora; el APK se baja solo) ---------- */
+// Lógica en actualizar.js; acá solo el aviso (#update-banner), los avisos de abajo y el plugin del APK (native.js).
+const updatePref = () => { try { const v = localStorage.getItem(UPDATE_PREF_KEY); return UPDATE_MODES.includes(v) ? v : 'wifi'; } catch { return 'wifi'; } };
+const updater = createUpdater({
+  getLatest: async () => { const r = await getLatestRelease(); if (r) state.release = r; return r; },
+  isNewer: (tag) => isNewer(tag),
+  native: apkUpdater,
+  getMode: updatePref,
+  ui: {
+    show({ text, action, onAction }) {
+      $('#update-text').textContent = text;
+      const b = $('#update-action');
+      b.textContent = action; b.hidden = !action;
+      b.onclick = () => onAction?.();
+      $('#update-banner').hidden = false;
+    },
+    hide() { $('#update-banner').hidden = true; },
+    snack: (text, action, onAction) => snackbar(text, action, onAction),
+    reload: () => location.reload(),
+    openUrl: (url) => window.open(url, '_blank'),
+  },
+});
+function checkUpdates(opts) { return updater.check(opts); }
+setInterval(() => { if (!document.hidden) checkUpdates(); }, UPDATE_INTERVAL);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdates(); });
+window.addEventListener('online', () => checkUpdates());
+onAppResume(() => checkUpdates());
+
+// «Buscar ahora» (Ajustes y Versión): consulta ya y dice el resultado.
+async function checkUpdatesNow() {
+  snackbar('Buscando una versión nueva…');
+  const res = await checkUpdates({ force: true });
+  const tag = state.release?.tag;
+  if (res === 'al-dia') snackbar(`Tenés la última versión (v${APP_VERSION})`);
+  else if (res === 'sin-datos' || res === 'error') snackbar('No se pudo consultar GitHub. Probá más tarde');
+  else if (res === 'aviso' && state.release?.cached) snackbar(`Hay una versión nueva (${tag}), pero ahora no hay conexión`);
+  else if (res === 'bajando') snackbar(`Descargando ${tag}: mirá el aviso de la pantalla principal`);
+  else if (res === 'aviso' || res === 'lista') snackbar($('#update-text').textContent, $('#update-action').textContent, () => $('#update-action').click());
 }
 
 /* ---------- Diálogo (Material) ---------- */
@@ -4789,6 +4816,7 @@ function showSettings() {
   const aud = voiceAudioSupport();
   const trash = TRASH_OPTIONS.find(([d]) => d === st.trashDays)?.[1] || `${st.trashDays} días`;
   const opt = (k, title, desc) => `<button class="picker-item ripple set-opt" data-vrem="${k}"><span class="radio${vp.mode === k ? ' on' : ''}"></span><span><strong>${title}</strong><br><small>${desc}</small></span></button>`;
+  const updOpt = (k, title, desc) => `<button class="picker-item ripple set-opt" data-upd="${k}"><span class="radio${updatePref() === k ? ' on' : ''}"></span><span><strong>${title}</strong><br><small>${desc}</small></span></button>`;
   const go = (k, ic, title, val) => `<button class="picker-item ripple set-opt set-go" data-go="${k}">${icon(ic)}<span><strong>${title}</strong><br><small>${esc(val)}</small></span></button>`;
   openSheet(`<h2 class="sheet-title">Ajustes</h2>
     <h3 class="sheet-sub">Dictado por voz</h3>
@@ -4803,6 +4831,14 @@ function showSettings() {
       : `<strong>Audio original:</strong> en este equipo no se puede guardar. ${esc(aud.reason)}`}</p>
     ${isNative ? `<div class="picker-list"><button class="picker-item ripple set-opt set-go" id="set-pin">${icon('mic')}<span><strong>Agregar «Dictar nota» a la pantalla de inicio</strong><br><small>Un toque y empezás a dictar una nota nueva. También está al mantener apretado el ícono de ANote (Android 7.1 o más) y en el widget «Nota rápida».</small></span></button></div>`
       : '<p class="sheet-text set-audio">Si instalaste ANote... como app desde el navegador, mantené apretado su ícono: aparece «Dictar nota».</p>'}
+    <h3 class="sheet-sub">Actualizaciones</h3>
+    <p class="sheet-text">Versión instalada: <strong>v${esc(APP_VERSION)}</strong>. ANote... busca una versión nueva al abrirla, al volver a ella y cada media hora.${isNative ? ' La versión nueva se descarga dentro de la app y queda lista para instalar con un toque (Android siempre pide confirmar).' : ' En la web alcanza con recargar.'}</p>
+    ${isNative ? `<div class="picker-list">
+      ${updOpt('wifi', 'Descargarla sola solo con Wi-Fi', 'Con datos móviles te aviso y la descargás con un toque. Es la opción por defecto.')}
+      ${updOpt('siempre', 'Descargarla sola siempre', 'También con datos móviles (el instalador pesa unos 13 MB).')}
+      ${updOpt('nunca', 'No descargarla sola', 'Solo te aviso; la descargás con un toque.')}
+    </div>` : ''}
+    <div class="picker-list"><button class="picker-item ripple set-opt set-go" id="set-upd-now">${icon('download')}<span><strong>Buscar ahora</strong><br><small>Consulta si hay una versión nueva.</small></span></button></div>
     <h3 class="sheet-sub">Otros ajustes</h3>
     <div class="picker-list">
       ${go('trash', 'history', 'Plazo de la papelera', trash)}
@@ -4831,6 +4867,14 @@ function showSettings() {
       else if (r === 'unsupported') snackbar('El lanzador de este equipo no deja agregar accesos directos: usá el widget «Nota rápida»');
       else snackbar('No se pudo agregar el acceso directo');
     });
+    body.querySelectorAll('[data-upd]').forEach((b) => b.addEventListener('click', () => {
+      const mode = b.dataset.upd;
+      try { localStorage.setItem(UPDATE_PREF_KEY, mode); } catch { /* sin almacenamiento */ }
+      body.querySelectorAll('[data-upd] .radio').forEach((x) => x.classList.toggle('on', x.closest('[data-upd]') === b));
+      snackbar(mode === 'siempre' ? 'Las versiones nuevas se descargan solas, también con datos' : mode === 'nunca' ? 'Las versiones nuevas solo se avisan' : 'Las versiones nuevas se descargan solas con Wi-Fi');
+      if (mode !== 'nunca') checkUpdates({ force: true });
+    }));
+    body.querySelector('#set-upd-now').addEventListener('click', () => { closeOverlays(); checkUpdatesNow(); });
     const open = { trash: showTrashSettings, autotitle: showAutoTitleSettings, copymode: showCopyModeSettings };
     body.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => {
       closeOverlays();
@@ -6715,7 +6759,7 @@ function init() {
     else if (localStorage.getItem('notas-mode') === 'local') startLocal();
     else showLogin();
   });
-  checkUpdates();
+  checkUpdates({ force: true });
 }
 
 init();

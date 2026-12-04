@@ -14,6 +14,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(PortapapelesPlugin.class);
         // Plugin propio: dictado por voz con el reconocimiento de voz de Android (v0.6.0)
         registerPlugin(VozPlugin.class);
+        // Plugin propio: bajar la versión nueva del APK dentro de la app y abrir el instalador (v0.7.5)
+        registerPlugin(ActualizadorPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

@@ -22,11 +22,13 @@ export async function getLatestRelease() {
       url: j.html_url,
       fileDate: newest || j.published_at,
       apk: apk ? apk.browser_download_url : null,
+      apkSize: apk ? apk.size || 0 : 0,
     };
     localStorage.setItem(CACHE_KEY, JSON.stringify(info));
     return info;
   } catch {
-    try { return JSON.parse(localStorage.getItem(CACHE_KEY)); } catch { return null; }
+    // Sin conexión (o GitHub no contestó): la última copia guardada, marcada para no intentar descargas con ella
+    try { const c = JSON.parse(localStorage.getItem(CACHE_KEY)); return c ? { ...c, cached: true } : null; } catch { return null; }
   }
 }
 

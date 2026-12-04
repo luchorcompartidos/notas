@@ -193,3 +193,25 @@ export async function saveImageToGallery(blob, name) {
 export function hideKeyboard() {
   if (isNative) safe(Keyboard.hide());
 }
+
+/* ---------- Actualizaciones del APK (v0.7.5) ---------- */
+// Plugin propio «Actualizador»: baja el .apk de la Release dentro de la app (sin el navegador), lo verifica
+// (que sea ANote... y de esa versión) y abre el instalador de Android, que siempre pide confirmar.
+// La lógica de cuándo buscar y cuándo bajar está en actualizar.js.
+const Actualizador = isNative ? registerPlugin('Actualizador') : null;
+export const apkUpdater = Actualizador && {
+  estado: () => Actualizador.estado(),
+  descargar: (o) => Actualizador.descargar(o),
+  cancelar: () => Actualizador.cancelar(),
+  instalar: (o) => Actualizador.instalar(o),
+  limpiar: () => Actualizador.limpiar(),
+  onProgreso(cb) {
+    const h = Actualizador.addListener('progreso', cb);
+    return () => { Promise.resolve(h).then((x) => x?.remove?.()).catch(() => {}); };
+  },
+};
+
+// Al volver a la app (APK): además de visibilitychange, por si la WebView no lo avisa en algún equipo.
+export function onAppResume(cb) {
+  if (isNative) safe(App.addListener('resume', cb));
+}

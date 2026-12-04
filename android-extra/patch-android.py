@@ -137,7 +137,14 @@ assert 'RECORD_AUDIO' in m and 'android.speech.RecognitionService' in m, 'No se 
 if 'INSTALL_SHORTCUT' not in m:
     m = m.replace('<application', '<uses-permission android:name="com.android.launcher.permission.INSTALL_SHORTCUT" />\n\n    <application', 1)
 assert 'INSTALL_SHORTCUT' in m, 'No se pudo agregar el permiso del acceso directo al manifest'
-assert 'FileProvider' in m, 'El manifest ya no trae el FileProvider de Capacitor (lo usa copiar imágenes)'
+# Actualizaciones dentro de la app (v0.7.5, plugin propio Actualizador): abrir el instalador de Android con el .apk
+# bajado (Android 8+ lo exige; antes no existe y no molesta) y saber si la conexión es de datos móviles.
+if 'REQUEST_INSTALL_PACKAGES' not in m:
+    m = m.replace('<application', '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n\n    <application', 1)
+if 'ACCESS_NETWORK_STATE' not in m:
+    m = m.replace('<application', '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n\n    <application', 1)
+assert 'REQUEST_INSTALL_PACKAGES' in m and 'ACCESS_NETWORK_STATE' in m, 'No se pudieron agregar los permisos de las actualizaciones'
+assert 'FileProvider' in m, 'El manifest ya no trae el FileProvider de Capacitor (lo usan copiar imágenes y las actualizaciones)'
 
 open(m_path, 'w', encoding='utf-8').write(m)
 
@@ -176,4 +183,5 @@ assert 'android.intent.action.SEND' in m, 'No se pudo agregar "Compartir con…"
 assert 'NotaRapidaWidget' in m, 'No se pudo agregar el widget al manifest'
 assert '.AnoteApp' in m and 'CierreActivity' in m, 'No se pudo agregar el atrapador de cierres al manifest'
 assert 'registerPlugin(VozPlugin.class)' in open(f'{PKG_DIR}/MainActivity.java', encoding='utf-8').read(), 'MainActivity no registra el plugin Voz'
-print('Proyecto Android ajustado: ícono, splash, widget, accesos directos, Compartir con…, huella y dictado por voz')
+assert 'registerPlugin(ActualizadorPlugin.class)' in open(f'{PKG_DIR}/MainActivity.java', encoding='utf-8').read(), 'MainActivity no registra el plugin Actualizador'
+print('Proyecto Android ajustado: ícono, splash, widget, accesos directos, Compartir con…, huella, dictado por voz y actualizaciones')
