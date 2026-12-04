@@ -211,7 +211,8 @@ export function toMarkdown(note) {
   if (note.code) {
     const code = blocksToText(note.json?.content).join('\n').replace(/\n+$/, '');
     // Una nota en modo Markdown ya es Markdown: va tal cual (v0.7.1).
-    if (note.code === 'md') return `${note.title ? `# ${note.title}\n\n` : ''}${code}\n`;
+    // v0.7.4: una nota en modo «Texto de WhatsApp» también va tal cual (con sus marcas).
+    if (note.code === 'md' || note.code === 'whatsapp') return `${note.title ? `# ${note.title}\n\n` : ''}${code}\n`;
     const fence = /```/.test(code) ? '~~~~' : '```';
     return `${note.title ? `# ${note.title}\n\n` : ''}${fence}${MD_FENCE[note.code] || ''}\n${code}\n${fence}\n`;
   }
@@ -326,7 +327,7 @@ export async function toDocx(notes) {
   for (const [i, note] of notes.entries()) {
     mono = null;
     children.push(new Paragraph({ heading: HeadingLevel.TITLE, pageBreakBefore: i > 0, children: [new TextRun(note.title || 'Sin título')] }));
-    mono = note.code ? { font: 'Consolas', size: 19 } : null;
+    mono = note.code && note.code !== 'whatsapp' ? { font: 'Consolas', size: 19 } : null;
     children.push(...(await blocks(note.json?.content)));
     mono = null;
   }
@@ -496,7 +497,7 @@ export async function toPdf(notes) {
     if (i > 0) { pdf.addPage(); y = M; }
     face = 'helvetica';
     write(note.title || 'Sin título', { size: 20, style: 'bold', after: 4 });
-    face = note.code ? 'courier' : 'helvetica';
+    face = note.code && note.code !== 'whatsapp' ? 'courier' : 'helvetica';
     await blocks(note.json?.content);
     face = 'helvetica';
   }

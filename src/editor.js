@@ -18,7 +18,8 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { findWrapping } from '@tiptap/pm/transform';
 import { Slice, Fragment } from '@tiptap/pm/model';
 import * as Sel from './seleccion.js';
-import { resaltar, sangriaSiguiente, unidadSangria } from './codigo.js';
+import { resaltar, sangriaSiguiente, unidadSangria, esWhatsApp } from './codigo.js';
+import { aWhatsApp, envolverWhatsApp } from './whatsapp.js';
 import { regionesPlegado, buscarErrores, inicios, renglonDe } from './analisis-codigo.js';
 
 const rid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
@@ -1769,6 +1770,9 @@ function adaptarPlugins(editor) {
         const { ranges } = editor.state.selection;
         const from = Math.min(...ranges.map((r) => r.$from.pos));
         const to = Math.max(...ranges.map((r) => r.$to.pos));
+        // v0.7.4: en el modo «Texto de WhatsApp» sale como texto de WhatsApp (lo escrito con marcas queda igual; la
+        // negrita, cursiva o tachado de ANote que hubiera quedado, las listas y los títulos pasan a marcas).
+        if (esWhatsApp(modosKey.getState(editor.state)?.lang)) return aWhatsApp(editor.state.doc.slice(from, to).content);
         return editor.state.doc.textBetween(from, to, '\n', (leaf) => (leaf.type.name === 'hardBreak' ? '\n' : ''));
       };
     }
@@ -2131,9 +2135,10 @@ const ModosNota = Extension.create({
         decorations: (state) => modosKey.getState(state)?.deco,
         attributes: (state) => {
           const m = modosKey.getState(state) || {};
-          const a = m.lang
+          // v0.7.4: el modo «Texto de WhatsApp» es texto común (letra normal, con corrector) con las marcas a la vista.
+          const a = m.lang && !esWhatsApp(m.lang)
             ? { spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', translate: 'no', class: `modo-codigo lang-${m.lang}` }
-            : { spellcheck: 'true', autocapitalize: 'sentences', autocorrect: 'on' };
+            : { spellcheck: 'true', autocapitalize: 'sentences', autocorrect: 'on', ...(m.lang ? { class: 'modo-wa lang-whatsapp' } : {}) };
           if (m.nros) {
             a.class = `${a.class || ''} con-nros${m.sinCortar ? ' sin-cortar' : ''}`.trim();
             a.style = `--nro-dig:${Math.max(2, String(m.total || 1).length)}`;
@@ -2144,9 +2149,15 @@ const ModosNota = Extension.create({
           compositionend: (view) => { if (modosKey.getState(view.state)?.pend) programar(); return false; },
         },
         // Pegar en el modo código: como texto, un renglón por línea (con los renglones vacíos y las tabulaciones).
-        handlePaste: (view, event) => {
+        handlePaste: (view, event, slice) => {
           if (!enCodigo(view.state)) return false;
-          const text = event.clipboardData?.getData('text/plain');
+          let text = event.clipboardData?.getData('text/plain');
+          // v0.7.4: en el modo «Texto de WhatsApp», lo copiado con formato (de otra nota, una página o WhatsApp Web)
+          // entra con las marcas de WhatsApp (*negrita*, _cursiva_, ~tachado~, listas); el texto común, tal cual.
+          if (esWhatsApp(modosKey.getState(view.state)?.lang) && slice?.content?.size && event.clipboardData?.getData('text/html')) {
+            const wa = aWhatsApp(slice.content);
+            if (wa) text = wa;
+          }
           if (!text) return false;
           const sel = view.state.selection;
           if (sel instanceof CellSelection || ancestor(sel.$from, ['tableCell', 'tableHeader'])) return false;
@@ -2159,13 +2170,102 @@ const ModosNota = Extension.create({
       },
     });
     margenesDeScroll(plugin, ref);
-    return [plugin, pluginPlegado(), pluginErrores()];
+    return [plugin, pluginPlegado(), pluginErrores(), pluginRenglonWhatsApp()];
   },
   addKeyboardShortcuts() {
     return { Enter: () => enterConSangria(this.editor) };
   },
   onCreate() { adaptarPlugins(this.editor); },
 });
+
+// Modo «Texto de WhatsApp» (v0.7.4): las marcas (*, _, ~, ```, `, «> ») se esconden como en WhatsApp, salvo en los
+// renglones donde está el cursor (o lo elegido), para poder editarlas. Una sola clase en esos renglones (wa-cur); el
+// CSS hace el resto. Sin cursor (nota de solo lectura) se ve todo como en WhatsApp.
+function pluginRenglonWhatsApp() {
+  let ver = null;
+  return new Plugin({
+    key: new PluginKey('renglonWhatsApp'),
+    props: {
+      decorations(state) {
+        if (!esWhatsApp(modosKey.getState(state)?.lang) || !ver?.editable) return null;
+        const { from, to } = state.selection;
+        const decos = [];
+        state.doc.nodesBetween(from, to, (node, pos) => {
+          if (decos.length > 300) return false;
+          if (!node.isTextblock) return true;
+          decos.push(Decoration.node(pos, pos + node.nodeSize, { class: 'wa-cur' }));
+          return false;
+        });
+        return decos.length ? DecorationSet.create(state.doc, decos) : null;
+      },
+    },
+    view(v) { ver = v; return { destroy: () => { ver = null; } }; },
+  });
+}
+
+/* ---------- Copiar formato (pincel, v0.7.4) ---------- */
+// Toma el formato de donde está el cursor (o del principio de lo elegido): negrita, cursiva, subrayado y tachado, y si
+// es un título o un párrafo. Se aplica a lo elegido (o a la palabra del cursor): saca esas marcas y pone las copiadas;
+// si lo elegido ocupa renglones enteros, también el tipo de renglón (título/párrafo).
+export const MARCAS_FORMATO = ['bold', 'italic', 'underline', 'strike'];
+export function capturarFormato(editor) {
+  const { state } = editor;
+  const sel = state.selection;
+  let marks = sel.empty ? (state.storedMarks || sel.$from.marks()) : null;
+  if (!marks) {
+    marks = [];
+    state.doc.nodesBetween(sel.from, sel.to, (n) => { if (!marks.length && n.isText) marks = n.marks; return !marks.length; });
+    if (!marks.length) marks = sel.$from.marks();
+  }
+  const blk = sel.$from.parent;
+  return {
+    marks: marks.map((m) => m.type.name).filter((n) => MARCAS_FORMATO.includes(n)),
+    bloque: blk.type.name === 'heading' ? { tipo: 'heading', nivel: blk.attrs.level } : blk.type.name === 'paragraph' ? { tipo: 'paragraph' } : null,
+  };
+}
+// Palabra alrededor de una posición (para aplicar el formato con un toque, como en Word).
+export function palabraEn(doc, pos) {
+  const $p = doc.resolve(pos);
+  if (!$p.parent.isTextblock) return null;
+  const t = $p.parent.textBetween(0, $p.parent.content.size, '\n', '￼');
+  let a = $p.parentOffset; let b = a;
+  const letra = /[\p{L}\p{N}_'’-]/u;
+  while (a > 0 && letra.test(t[a - 1])) a--;
+  while (b < t.length && letra.test(t[b])) b++;
+  return b > a ? { from: $p.start() + a, to: $p.start() + b } : null;
+}
+export function aplicarFormato(editor, fmt, rango = null) {
+  const { state } = editor;
+  const { schema } = state;
+  const sel = state.selection;
+  let rangos = rango ? [rango] : sel.ranges.map((r) => ({ from: r.$from.pos, to: r.$to.pos })).filter((r) => r.to > r.from);
+  if (!rangos.length) { const w = palabraEn(state.doc, sel.from); if (!w) return false; rangos = [w]; }
+  const tr = state.tr;
+  for (const { from, to } of rangos) {
+    for (const n of MARCAS_FORMATO) if (schema.marks[n]) tr.removeMark(from, to, schema.marks[n]);
+    for (const n of fmt.marks) if (schema.marks[n]) tr.addMark(from, to, schema.marks[n].create());
+  }
+  // Tipo de renglón: solo si lo elegido abarca renglones enteros (de punta a punta) y no son de una lista ni una celda.
+  if (fmt.bloque && !rango && rangos.length === 1) {
+    const { from, to } = rangos[0];
+    const $a = tr.doc.resolve(from); const $b = tr.doc.resolve(to);
+    if ($a.parentOffset === 0 && $b.parentOffset === $b.parent.content.size) {
+      const tipo = fmt.bloque.tipo === 'heading' ? schema.nodes.heading : schema.nodes.paragraph;
+      const attrs = fmt.bloque.tipo === 'heading' ? { level: fmt.bloque.nivel } : null;
+      let ok = true;
+      tr.doc.nodesBetween(from, to, (n, p) => {
+        if (!n.isTextblock) return true;
+        const $n = tr.doc.resolve(p);
+        if (!['paragraph', 'heading'].includes(n.type.name) || ancestor($n, ['listItem', 'taskItem', 'tableCell', 'tableHeader'])) ok = false;
+        return false;
+      });
+      if (ok) try { tr.setBlockType(from, to, tipo, attrs); } catch { /* no se puede ahí: solo las marcas */ }
+    }
+  }
+  if (!tr.docChanged) return true;
+  editor.view.dispatch(tr.scrollIntoView());
+  return true;
+}
 
 export function setModos(editor, patch) {
   if (!editor || editor.isDestroyed) return;
@@ -2186,6 +2286,14 @@ function sangrar(editor, dir) {
 
 // Comandos de la barra de formato.
 export function runCommand(editor, cmd) {
+  // v0.7.4: en el modo «Texto de WhatsApp», Negrita y Cursiva ponen o sacan las marcas * y _ (las de WhatsApp).
+  const waSigno = { bold: '*', italic: '_', strike: '~' }[cmd];
+  if (waSigno && esWhatsApp(modosDe(editor).lang)) {
+    editor.view.focus();
+    const tr = envolverWhatsApp(editor.state, waSigno, TextSelection);
+    if (tr) editor.view.dispatch(tr.scrollIntoView());
+    return !!tr;
+  }
   const c = editor.chain().focus();
   switch (cmd) {
     case 'undo': return c.undo().run();

@@ -100,7 +100,7 @@ function tramosLargos(text, toks, starts, out, clases = 'cs') {
 
 // ---------- Plegado ----------
 export function regionesPlegado(text, lang, toks) {
-  if (!text || !lang) return [];
+  if (!text || !lang || lang === 'whatsapp') return [];  // v0.7.4: el texto de WhatsApp no se pliega
   const starts = inicios(text);
   const out = [];
   const porSignos = (desde, hasta, opc) => {
@@ -644,7 +644,7 @@ function cuentaFlujo(s) {
 
 // ---------- Errores ----------
 export function buscarErrores(text, lang, toks) {
-  if (!text || !lang || !text.trim()) return [];
+  if (!text || !lang || lang === 'whatsapp' || !text.trim()) return [];  // v0.7.4: ni errores
   const errs = [];
   const starts = inicios(text);
   if (lang === 'json') {

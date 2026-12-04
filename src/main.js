@@ -12,9 +12,10 @@ import {
   selToggleMark, selClear, selCopy, selPaste, selDeleteLines, getCellClip,
   selMerge, selSplit, cellMergeInfo, mergeCursor, splitCursor,
   isAudioSrc, formatDuration, insertAudioAfter, fixAudioDuration, setModos, modosDe,
-  plegar, pliegueDe, erroresDe, irAError,
+  plegar, pliegueDe, erroresDe, irAError, capturarFormato, aplicarFormato, palabraEn,
 } from './editor.js';
-import { LENGUAJES, nombreLenguaje, esLenguaje } from './codigo.js';
+import { LENGUAJES, nombreLenguaje, esLenguaje, esWhatsApp } from './codigo.js';
+import { aWhatsApp } from './whatsapp.js';
 import { colName, listText } from './seleccion.js';
 import { voiceSupport, voiceAudioSupport, startDictation, VOICE_MESSAGES } from './voz.js';
 import { parseVoiceDate, splitKeyword } from './fechas-voz.js';
@@ -827,7 +828,8 @@ function paintEditorChrome() {
   const chips = $('#note-chips');
   chips.innerHTML = (fs.length ? `<button class="chip ripple" id="chip-folders">${icon('folder')}<span>${fs.length === 1 ? esc(folderPath(fs[0])) : `En ${fs.length} carpetas`}</span></button>` : '')
     + ls.map((id) => { const l = labelById(id); return `<button class="chip ripple" data-label-chip="1"><i class="dot" style="background:${esc(l.color || '#757575')}"></i><span>${esc(l.name)}</span></button>`; }).join('')
-    + (c.codeLang ? `<button class="chip chip-code ripple" id="chip-code" title="Modo código: tocá para cambiar el lenguaje, plegar o desplegar">&lt;/&gt; ${esc(nombreLenguaje(c.codeLang))}</button>` : '')
+    + (esWhatsApp(c.codeLang) ? `<button class="chip chip-code ripple" id="chip-code" title="Texto de WhatsApp: tocá para copiar como WhatsApp o cambiar el modo">${icon('waText')}<span>WhatsApp</span></button>`
+      : c.codeLang ? `<button class="chip chip-code ripple" id="chip-code" title="Modo código: tocá para cambiar el lenguaje, plegar o desplegar">&lt;/&gt; ${esc(nombreLenguaje(c.codeLang))}</button>` : '')
     + errChipHtml(c)
     + (readOnly && editor && modosDe(editor).nros
       ? `<button class="chip ripple${modosDe(editor).sinCortar ? ' chip-on' : ''}" id="chip-nowrap" aria-pressed="${modosDe(editor).sinCortar}" title="Renglones sin cortar: cada renglón en una sola línea">${icon('noWrap')}<span>Sin cortar</span></button>` : '');
@@ -951,6 +953,7 @@ async function closeSession() {
       if (auto) { $('#note-title').value = auto; applyTextDiff(c.session.titleText, auto); c.dirty = true; }
     }
     if (c.dirty && !(empty && c.isNew)) await saveSummaryNow();
+    apagarPincel();
     editor.destroy();
     editor = null;
   }
@@ -1039,11 +1042,125 @@ function updateToolbar(ed) {
       b.setAttribute('aria-pressed', m.sinCortar ? 'true' : 'false');
       return;
     }
+    if (cmd === 'whatsapp') {  // v0.7.4: modo «Texto de WhatsApp» (de la nota, como el modo código)
+      const on = esWhatsApp(modosDe(ed).lang);
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      return;
+    }
+    if (cmd === 'painter') {  // v0.7.4: copiar formato (no en el modo código ni en el de WhatsApp: ahí no hay formato)
+      b.classList.toggle('active', !!pincel.fmt);
+      b.setAttribute('aria-pressed', pincel.fmt ? 'true' : 'false');
+      b.disabled = !!modosDe(ed).lang;
+      return;
+    }
+    if (cmd === 'underline') b.disabled = esWhatsApp(modosDe(ed).lang);  // WhatsApp no tiene subrayado
     b.classList.toggle('active', isActive(ed, cmd));
     if (cmd === 'undo') b.disabled = !ed.can().undo();
     if (cmd === 'redo') b.disabled = !ed.can().redo();
   });
   updateTableBar(ed);
+  if (pincel.fmt && ed === editor) pincelSeleccion(ed);
+}
+
+/* ---------- Copiar formato (pincel, v0.7.4) ---------- */
+// Un toque en el pincel copia el formato de donde está el cursor (o de lo elegido) y se aplica una vez: a lo que se
+// elija después (al soltar, o 0,9 s después de que la selección deja de cambiar: en el celular se ajusta con las
+// manijas) o a la palabra que se toque. Doble toque: queda prendido para aplicarlo varias veces (se apaga con otro
+// toque en el pincel o con Esc). Es de la pantalla: no se guarda.
+const pincel = { fmt: null, fijo: false, nota: null, ultimo: '', ultClick: 0, timer: 0 };
+const FORMATO_NOMBRE = { bold: 'negrita', italic: 'cursiva', underline: 'subrayado', strike: 'tachado' };
+const selClave = (ed) => { const s = ed.state.selection; return `${s.from}-${s.to}`; };
+function describirFormato(f) {
+  const partes = f.marks.map((m) => FORMATO_NOMBRE[m]);
+  if (f.bloque?.tipo === 'heading') partes.unshift(`título ${f.bloque.nivel}`);
+  return partes.length ? partes.join(', ') : 'texto común, sin formato';
+}
+function togglePincel() {
+  if (!editor || !state.current) return;
+  const ahora = Date.now();
+  if (pincel.fmt && !pincel.fijo && ahora - pincel.ultClick < 450) {
+    pincel.fijo = true;
+    snackbar('Copiar formato: queda prendido para aplicarlo varias veces (tocá el pincel o Esc para terminar)');
+    updateToolbar(editor);
+    return;
+  }
+  pincel.ultClick = ahora;
+  if (pincel.fmt) { apagarPincel(); return; }
+  if (modosDe(editor).lang) { snackbar('En el modo código o de WhatsApp no hay formato para copiar'); return; }
+  pincel.fmt = capturarFormato(editor);
+  pincel.fijo = false;
+  pincel.nota = state.current.id;
+  pincel.ultimo = selClave(editor);
+  document.body.classList.add('pincel-on');
+  haptic();
+  snackbar(`Formato copiado (${describirFormato(pincel.fmt)}): elegí o tocá el texto donde aplicarlo`);
+  updateToolbar(editor);
+}
+function apagarPincel(aviso = false) {
+  clearTimeout(pincel.timer);
+  const estaba = !!pincel.fmt;
+  pincel.fmt = null; pincel.fijo = false; pincel.nota = null;
+  document.body.classList.remove('pincel-on');
+  if (estaba && editor) updateToolbar(editor);
+  if (estaba && aviso) snackbar('Copiar formato terminado');
+}
+function pincelAplicar(rango = null) {
+  clearTimeout(pincel.timer);
+  if (!pincel.fmt || !editor || state.current?.id !== pincel.nota || !editor.isEditable) { apagarPincel(); return; }
+  const fmt = pincel.fmt;
+  if (!aplicarFormato(editor, fmt, rango)) return;
+  pincel.ultimo = selClave(editor);
+  haptic();
+  if (!pincel.fijo) { apagarPincel(); snackbar('Formato aplicado'); }
+}
+// Selección nueva (no la de donde se copió): se aplica cuando deja de cambiar (en la PC, al soltar el mouse).
+function pincelSeleccion(ed) {
+  clearTimeout(pincel.timer);
+  const sel = ed.state.selection;
+  const clave = selClave(ed);
+  if (sel.empty || clave === pincel.ultimo) return;
+  pincel.timer = setTimeout(() => { if (pincel.fmt && editor === ed && selClave(ed) === clave && !mouseApretado) pincelAplicar(); }, 900);
+}
+let mouseApretado = false;
+function bindPincel() {
+  const ed = $('#editor');
+  ed.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse') mouseApretado = true; pincel.toque = { x: e.clientX, y: e.clientY, t: Date.now() }; });
+  // Al soltar: con algo elegido, se aplica ya; con un toque/clic sin elegir nada, a la palabra tocada (como en Word).
+  document.addEventListener('pointerup', (e) => {
+    const eraMouse = mouseApretado; mouseApretado = false;
+    if (!pincel.fmt || !editor || !ed.contains(e.target)) return;
+    const t = pincel.toque; pincel.toque = null;
+    const corto = t && Math.abs(e.clientX - t.x) < 10 && Math.abs(e.clientY - t.y) < 10 && Date.now() - t.t < 500;
+    setTimeout(() => {
+      if (!pincel.fmt || !editor) return;
+      const sel = editor.state.selection;
+      if (!sel.empty && selClave(editor) !== pincel.ultimo) { if (eraMouse) pincelAplicar(); return; }
+      if (sel.empty && corto) { const w = palabraEn(editor.state.doc, sel.from); if (w) pincelAplicar(w); }
+    }, 30);
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && pincel.fmt) { e.preventDefault(); apagarPincel(true); } });
+}
+
+/* ---------- Texto de WhatsApp (v0.7.4) ---------- */
+// Botón de la barra: prende o apaga el modo «Texto de WhatsApp» de la nota (es el lenguaje «whatsapp» del modo código:
+// lo ven todos los que la comparten). Con el modo, lo escrito o pegado con *, _, ~, ``` se ve como en WhatsApp.
+function toggleWhatsApp(c) {
+  if (!editor || !c || state.current !== c) return;
+  if (!canEditNote(c.id) || c.trashed) { snackbar('Esta nota no se puede editar'); return; }
+  setCodeLang(c, esWhatsApp(c.codeLang) ? '' : 'whatsapp');
+}
+// Copiar como texto de WhatsApp (⋮ de la nota o chip del modo): lo elegido o, si no hay nada elegido, la nota entera
+// (con el título en negrita). La negrita, cursiva y tachado pasan a marcas; listas, casillas y tablas, a texto.
+async function copiarComoWhatsApp() {
+  if (!editor || !state.current) return;
+  const sel = editor.state.selection;
+  const elegido = !sel.empty;
+  const frag = elegido ? editor.state.doc.slice(sel.from, sel.to).content : editor.state.doc.content;
+  const txt = aWhatsApp(frag, elegido ? '' : $('#note-title').value);
+  if (!txt) { snackbar('No hay texto para copiar'); return; }
+  const ok = await clipboardWrite(txt);
+  snackbar(ok ? `${elegido ? 'Lo elegido, copiado' : 'Nota copiada'} como texto de WhatsApp` : 'No se pudo copiar');
 }
 
 /* ---------- Tablas ---------- */
@@ -2869,6 +2986,7 @@ async function insertImageFile(file, { pasted = false } = {}) {
 }
 
 function bindEditorUi() {
+  bindPincel();
   bindTableBar();
   bindCellPress();
   bindImagePress();
@@ -2895,6 +3013,8 @@ function bindEditorUi() {
       if (b.dataset.cmd === 'voice') { startVoice(); return; }
       if (b.dataset.cmd === 'table') { openTableUi(); return; }
       if (b.dataset.cmd === 'nowrap') { toggleNoWrap(state.current); return; }
+      if (b.dataset.cmd === 'painter') { togglePincel(); return; }
+      if (b.dataset.cmd === 'whatsapp') { toggleWhatsApp(state.current); return; }
       runCommand(editor, b.dataset.cmd);
     });
   });
@@ -2964,13 +3084,14 @@ function bindEditorUi() {
         ? { label: 'Mostrar en la pantalla principal', onClick: () => hideNotes([c.id], false) }
         : { label: 'Ocultar de la pantalla principal', onClick: () => hideNotes([c.id], true) }]),
       { label: 'Numerar renglones', checked: !!modosDe(editor).nros, onClick: () => toggleLineNumbers(c) },
-      { label: c.codeLang ? `Modo código: ${nombreLenguaje(c.codeLang)}…` : 'Modo código (resaltar)…', disabled: !canEditNote(c.id) && !c.codeLang, onClick: () => openCodeMenu($('#btn-menu-editor')) },
+      { label: c.codeLang && !esWhatsApp(c.codeLang) ? `Modo código: ${nombreLenguaje(c.codeLang)}…` : 'Modo código (resaltar)…', disabled: !canEditNote(c.id) && !c.codeLang, onClick: () => openCodeMenu($('#btn-menu-editor')) },
       { label: 'Estadísticas e Info de la nota', onClick: () => showNoteStats(c.id) },
       { label: 'Historial de versiones', onClick: () => showVersions(c.id) },
       { label: 'Enviar… (a través de →)', onClick: () => openSendSheet([c.id]) },
       { label: 'Exportar y Descargar…', onClick: () => openExportSheet([c.id]) },
       { label: (noteById(c.id)?.locked ? 'Quitar el bloqueo' : 'Bloquear con huella'), onClick: () => setLocked([c.id], !noteById(c.id)?.locked) },
       { label: 'Copiar nota', onClick: async () => { await saveSummaryNow(); copyNotes([c.id]); } },
+      { label: editor && !editor.state.selection.empty ? 'Copiar lo elegido como texto de WhatsApp' : 'Copiar como texto de WhatsApp', onClick: () => copiarComoWhatsApp() },
       c.template
         ? { label: 'Usar esta plantilla', onClick: async () => { await saveSummaryNow(); const id = c.id; goBack(); setTimeout(() => useTemplate(id), 250); } }
         : { label: 'Guardar como plantilla', onClick: async () => { await saveSummaryNow(); copyNotes([c.id], { asTemplate: true }); } },
@@ -3030,7 +3151,9 @@ function openCodeMenu(anchor) {
   if (!c || !editor || !c.ajustes) return;
   const puede = canEditNote(c.id) && !c.trashed;
   const items = [];
-  if (c.codeLang) {
+  if (esWhatsApp(c.codeLang)) {
+    items.push({ label: 'Copiar como texto de WhatsApp', onClick: () => copiarComoWhatsApp() }, { divider: true });
+  } else if (c.codeLang) {
     const pl = pliegueDe(editor);
     items.push(
       { label: 'Plegar todo', disabled: !pl.regiones, onClick: () => plegar(editor, true) },
@@ -3083,9 +3206,13 @@ function openErrMenu(anchor) {
 }
 function setCodeLang(c, lang) {
   if (state.current !== c || !c.ajustes || !canEditNote(c.id) || lang === c.codeLang) return;
+  const prev = c.codeLang;
+  if (lang) apagarPincel();
   if (lang) c.ajustes.set('codigo', lang); else c.ajustes.delete('codigo');
   c.ajustesObserver?.();
-  snackbar(lang ? `Modo código: ${nombreLenguaje(lang)} (sin corrector; Enter mantiene la sangría)` : 'Modo código desactivado');
+  if (esWhatsApp(lang)) snackbar('Texto de WhatsApp: *negrita*, _cursiva_, ~tachado~ y ```monoespaciado``` se ven como en WhatsApp');
+  else if (esWhatsApp(prev)) snackbar('Texto de WhatsApp desactivado (las marcas quedan en el texto)');
+  else snackbar(lang ? `Modo código: ${nombreLenguaje(lang)} (sin corrector; Enter mantiene la sangría)` : 'Modo código desactivado');
 }
 
 // Eliminar = mandar a la papelera (es personal; la nota no se borra para otros).

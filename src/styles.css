@@ -217,6 +217,25 @@ svg { fill: currentColor; display: block; }
 [data-scheme="dark"] .ProseMirror .tk-f, [data-scheme="dark"] .ProseMirror .tk-d { color: #D2A8FF; }
 [data-scheme="dark"] .ProseMirror .tk-t { color: #7EE787; }
 [data-scheme="dark"] .ProseMirror .tk-a { color: #FFA657; }
+/* Modo «Texto de WhatsApp» (v0.7.4): el texto guarda las marcas de WhatsApp y se ve como en WhatsApp. Las marcas
+   (*, _, ~, ```, `, «> ») se esconden con letra de tamaño 0 (siguen en el texto: el cursor las cruza y se copian), salvo
+   en los renglones del cursor (wa-cur), donde se ven tenues para poder editarlas. Letra común y con corrector. */
+.ProseMirror.modo-wa p { margin: 0; }
+.ProseMirror.modo-wa .tk-wa-b { font-weight: 700; }
+.ProseMirror.modo-wa .tk-wa-i { font-style: italic; }
+.ProseMirror.modo-wa .tk-wa-s { text-decoration: line-through; }
+.ProseMirror.modo-wa .tk-wa-mono, .ProseMirror.modo-wa .tk-wa-code {
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, 'Roboto Mono', 'Droid Sans Mono', monospace; font-size: .92em;
+}
+.ProseMirror.modo-wa .tk-wa-code { background: var(--surface-variant, rgba(0, 0, 0, .06)); border-radius: 4px; padding: 0 2px; }
+.ProseMirror.modo-wa .tk-wa-q { color: var(--on-surface-variant); border-left: 3px solid var(--primary, #6750A4); padding-left: 8px; }
+.ProseMirror.modo-wa .tk-wa-li { color: var(--primary, #6750A4); font-weight: 700; }
+.ProseMirror.modo-wa .tk-wa-m, .ProseMirror.modo-wa .tk-wa-qm { font-size: 0; }
+.ProseMirror.modo-wa .wa-cur .tk-wa-m, .ProseMirror.modo-wa .wa-cur .tk-wa-qm {
+  font-size: 1em; color: var(--on-surface-variant); opacity: .55; font-weight: 400; font-style: normal; text-decoration: none;
+}
+/* Copiar formato (v0.7.4): mientras el pincel está prendido, el puntero del mouse lo recuerda. */
+.pincel-on .ProseMirror { cursor: copy; }
 /* Plegado de bloques y errores del modo código (v0.7.2). La flecha es un <span> vacío al final del renglón que abre (en
    el flujo, así Chrome no se confunde al mover el cursor) y se dibuja con su ::before, fuera del flujo (absolute sin
    «top»: a la altura del último renglón visual) y llevado al margen con «left». Sin letras de más en el renglón. */

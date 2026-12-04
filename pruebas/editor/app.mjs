@@ -1,7 +1,13 @@
 // Editor real de ANote (createEditor de src/editor.js) con Tiptap y ProseMirror reales; sin Yjs.
-import { createEditor, runCommand, setModos, modosDe, plegar, pliegueDe, erroresDe, irAError } from '../../src/editor.js';
+import { createEditor, runCommand, setModos, modosDe, plegar, pliegueDe, erroresDe, irAError, capturarFormato, aplicarFormato, palabraEn } from '../../src/editor.js';
+import { aWhatsApp } from '../../src/whatsapp.js';
 window.ed = createEditor(document.getElementById('ed'), { ydoc: null, onUpdate() {}, onState() {}, reminderIds: () => new Set() });
 window.runCommand = runCommand;
+// v0.7.4: copiar formato y texto de WhatsApp
+window.capturarFormato = () => capturarFormato(ed);
+window.aplicarFormato = (fmt, rango) => aplicarFormato(ed, fmt, rango);
+window.palabraEn = (pos) => palabraEn(ed.state.doc, pos);
+window.aWhatsApp = (elegido, titulo) => { const s = ed.state.selection; return aWhatsApp(elegido ? ed.state.doc.slice(s.from, s.to).content : ed.state.doc.content, titulo); };
 window.plegar = (todo) => plegar(ed, todo);
 window.pliegueDe = () => pliegueDe(ed);
 window.erroresDe = () => erroresDe(ed).lista.map(({ msg, nro }) => `${nro}: ${msg}`);

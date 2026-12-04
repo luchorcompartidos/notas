@@ -4,12 +4,18 @@
 // Clases: c comentario · s texto entre comillas · k palabra clave · l valor fijo (true, null…) · n número/color
 //         f función · t etiqueta/selector · a atributo/propiedad/clave · d decorador/variable
 
-// En orden alfabético (así aparecen en el menú). v0.7.0: js, html, css, json, python, sql; v0.7.1: el resto.
+import { resaltarWhatsApp } from './whatsapp.js';
+
+// En orden alfabético (así aparecen en el menú). v0.7.0: js, html, css, json, python, sql; v0.7.1: el resto; v0.7.4: whatsapp.
 export const LENGUAJES = [
   ['bash', 'Bash (shell)'], ['css', 'CSS'], ['html', 'HTML'], ['java', 'Java'], ['js', 'JavaScript'], ['json', 'JSON'],
   ['kotlin', 'Kotlin'], ['md', 'Markdown'], ['ps', 'PowerShell'], ['python', 'Python'], ['sql', 'SQL'],
-  ['ts', 'TypeScript'], ['xml', 'XML'], ['yaml', 'YAML'],
+  ['ts', 'TypeScript'], ['whatsapp', 'WhatsApp (texto con formato)'], ['xml', 'XML'], ['yaml', 'YAML'],
 ];
+// v0.7.4: «WhatsApp» no es código: es el modo «Texto de WhatsApp» (botón propio en la barra). Usa lo mismo que el modo
+// código (las marcas quedan en el texto, se ven como formato con decoraciones, sin reglas de escritura, pegar y copiar
+// como texto), pero con la letra común, con corrector y sin plegado ni errores.
+export const esWhatsApp = (k) => k === 'whatsapp';
 export const nombreLenguaje = (k) => LENGUAJES.find(([x]) => x === k)?.[1] || '';
 export const esLenguaje = (k) => LENGUAJES.some(([x]) => x === k);
 
@@ -233,6 +239,7 @@ function html(text, base, out, xml = false) {
 export function resaltar(text, lang) {
   const out = [];
   if (!text) return out;
+  if (lang === 'whatsapp') return resaltarWhatsApp(text);  // tramos que se pueden superponer (*_x_*)
   if (lang === 'html' || lang === 'xml') html(text, 0, out, lang === 'xml');
   else if (LEX[lang]) lexico(text, lang, 0, out);
   out.sort((a, b) => a[0] - b[0]);
@@ -245,6 +252,12 @@ export const unidadSangria = (lang) => (lang === 'yaml' ? '  ' : '\t');
 export function sangriaSiguiente(linea, lang) {
   const base = /^[ \t]*/.exec(linea)[0];
   if (lang === 'md') return base;
+  if (lang === 'whatsapp') {
+    // Listas de WhatsApp: Enter en «- algo» sigue con «- »; en «3. algo», con «4. ».
+    const li = /^([ \t]*)(?:([*-]) |(\d{1,3})\. )\S/.exec(linea);
+    if (!li) return base;
+    return li[2] ? `${li[1]}${li[2]} ` : `${li[1]}${Number(li[3]) + 1}. `;
+  }
   const abre = /[{[(]\s*$/.test(linea) || (lang === 'python' && /:\s*(?:#.*)?$/.test(linea))
     || (lang === 'yaml' && (/:\s*(?:#.*)?$/.test(linea) || /[|>][-+]?\s*$/.test(linea)))
     || (lang === 'bash' && (/\b(?:then|do|else)\s*$/.test(linea) || /^\s*case\b.*\bin\s*$/.test(linea)))
