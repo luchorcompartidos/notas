@@ -219,11 +219,13 @@ jobs:
         run: |
           chmod +x gradlew
           if [ -n "$NOTAS_KEYSTORE_PATH" ]; then TASK=assembleRelease; else TASK=assembleDebug; fi
-          # Hasta 3 intentos con 60 s de espera: el 429 pasajero de Maven Central ("Too Many Requests") se resuelve solo
-          # (ESTANDAR-VERSIONES.md del repo home; desde la v0.6.0, como Planillas).
+          # Hasta 3 intentos con espera creciente (60 s y 150 s): el 429 pasajero de Maven Central ("Too Many Requests") se
+          # resuelve solo (ESTANDAR-VERSIONES.md del repo home; desde la v0.6.0, como Planillas). v0.7.4: con 60 s fijos
+          # fallaron los 3 intentos; la segunda espera pasa a 150 s.
           for i in 1 2 3; do
             ./gradlew "$TASK" --no-daemon --stacktrace && exit 0
-            [ "$i" -lt 3 ] && { echo "::warning::Falló la compilación (intento $i de 3); se reintenta en 60 s"; sleep 60; }
+            espera=$((i == 1 ? 60 : 150))
+            [ "$i" -lt 3 ] && { echo "::warning::Falló la compilación (intento $i de 3); se reintenta en $espera s"; sleep "$espera"; }
           done
           exit 1
       - name: Bibliotecas que piden más que Android 5.0 (solo si falló)
