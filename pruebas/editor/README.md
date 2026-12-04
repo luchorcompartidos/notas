@@ -15,3 +15,5 @@ Prueba `src/editor.js` tal cual (`createEditor` con todas sus extensiones) con *
 - `sin-cortar.cjs` (v0.7.3): renglones sin cortar con la numeración (una línea, números sticky, marca de «desplazado», Inicio/Fin, apagar, modo código): 19 comprobaciones; deja capturas en `/tmp/sin-cortar-*.png`.
 
 Ojo: `setContent` con HTML pierde las tabulaciones (ProseMirror junta los espacios del HTML): en las pruebas, la tabulación se escribe con la tecla.
+
+- `seleccion-arrastre.cjs` (v0.7.6): arrastrar para elegir texto como las manijas de Android (selección del DOM palabra por palabra + `selectionchange`) en texto común, numerado, sin cortar, modo código, WhatsApp y con tabla: que el editor no cambie la selección, no redibuje renglones, no mueva el texto y que ProseMirror la siga; y las marcas de WhatsApp con algo elegido: 29 comprobaciones.
