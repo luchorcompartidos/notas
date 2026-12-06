@@ -1493,6 +1493,33 @@ export function insertDictation(editor, text, { atEnd = false } = {}) {
   return true;
 }
 
+/* ---------- Elegir texto con las manijas de Android (v0.7.7) ---------- */
+// Chrome de Android saca las manijas de la selección (y la deja quieta, «a mitad de camino») apenas la página cambia la
+// selección por su cuenta: para Chrome ya no la está eligiendo el dedo. ProseMirror lo hacía cada vez que una manija
+// caía en un lugar que no es texto (al lado de una imagen, entre renglones de una lista o casilla, en el margen):
+// la corría al texto más cercano y la volvía a escribir en la pantalla. En Android, con algo elegido, el extremo queda
+// donde lo puso el dedo (aunque sea entre dos bloques); dentro de las tablas sigue mandando la extensión de tablas.
+const ES_ANDROID = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent || '');
+const enTabla = ($p) => { for (let d = $p.depth; d > 0; d--) if ($p.node(d).type.spec.tableRole) return true; return false; };
+// Con un cambio en la nota (p. ej. Negrita sobre lo elegido) pasa al texto más cercano sin achicarse (ProseMirror la
+// dejaría en un cursor).
+class SeleccionManijas extends TextSelection {
+  map(doc, mapping) { return TextSelection.between(doc.resolve(mapping.map(this.anchor)), doc.resolve(mapping.map(this.head))); }
+}
+export function seleccionDeManijas($anchor, $head) {
+  if ($anchor.pos === $head.pos) return null;
+  if ($anchor.parent.inlineContent && $head.parent.inlineContent) return null;
+  if (enTabla($anchor) || enTabla($head)) return null;
+  return new SeleccionManijas($anchor, $head);
+}
+const SeleccionTactil = Extension.create({
+  name: 'seleccionTactil',
+  addProseMirrorPlugins() {
+    if (!ES_ANDROID) return [];
+    return [new Plugin({ key: new PluginKey('seleccionTactil'), props: { createSelectionBetween: (_view, $anchor, $head) => seleccionDeManijas($anchor, $head) } })];
+  },
+});
+
 // El contenido vive en el documento Yjs de la nota (fusión de cambios entre dispositivos).
 export function createEditor(element, { ydoc, onUpdate, onState, onCreate, reminderIds, resolveImage }) {
   return new Editor({
@@ -1504,6 +1531,7 @@ export function createEditor(element, { ydoc, onUpdate, onState, onCreate, remin
       RenglonFinal,
       Tabulacion,
       SeleccionCeldas,
+      SeleccionTactil,
       ModosNota,
       Collaboration.configure({ document: ydoc, field: 'default' }),
     ],
