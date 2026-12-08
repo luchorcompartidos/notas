@@ -1028,3 +1028,49 @@ body:has(#view-editor.active) .snackbar { bottom: calc(var(--toolbar-h) + 12px +
 .nota-audio-del:active { background: var(--surface-container-highest, rgba(0,0,0,.08)); }
 .nota-audio.nota-audio-loading audio { opacity: .5; }
 .nota-audio.nota-audio-missing audio { display: none; }
+
+/* ===== v0.7.8: Fijadas sobre un tablero de corcho (el título «Fijadas» queda afuera, arriba) ===== */
+/* Solo CSS (gradientes radiales con dos posiciones por color: Chromium 71); se pinta una vez, sin animaciones */
+#grid-pinned {
+  --cork: #c69c6d; --cork-d: rgba(92, 58, 24, .38); --cork-l: rgba(255, 236, 200, .32); --frame: #8d5f33;
+  margin: 0 8px 12px; padding: 14px 10px 6px;
+  border: 5px solid var(--frame); border-radius: 12px;
+  background-color: var(--cork);
+  background-image:
+    radial-gradient(circle, var(--cork-d) 0 1px, transparent 1.6px),
+    radial-gradient(circle, var(--cork-l) 0 .9px, transparent 1.5px),
+    radial-gradient(circle, var(--cork-d) 0 1.4px, transparent 2.1px),
+    radial-gradient(ellipse at 30% 15%, rgba(255, 255, 255, .14), transparent 65%);
+  background-size: 6px 7px, 9px 8px, 23px 19px, 100% 100%;
+  background-position: 0 0, 4px 3px, 11px 7px, 0 0;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .22), inset 0 3px 8px rgba(0, 0, 0, .32), 0 1px 3px rgba(0, 0, 0, .25);
+}
+[data-scheme="dark"] #grid-pinned { --cork: #7a5a38; --cork-d: rgba(30, 18, 6, .45); --cork-l: rgba(255, 225, 180, .16); --frame: #4b331c; }
+#grid-pinned.list { margin: 0 auto 12px; width: calc(100% - 16px); max-width: 736px; }
+/* Las notas, «clavadas» con una chinche */
+#grid-pinned .card:not([data-color]) { border-color: rgba(0, 0, 0, .14); }
+#grid-pinned .card:not(.selected):not(.drop-before):not(.drop-after) { box-shadow: 0 2px 4px rgba(0, 0, 0, .28), 0 1px 1px rgba(0, 0, 0, .18); }
+#grid-pinned .card::after {
+  content: ''; position: absolute; top: -5px; left: 50%; width: 11px; height: 11px; margin-left: -5.5px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #ff9e94, #d32f2f 55%, #8e0000); box-shadow: 0 2px 2px rgba(0, 0, 0, .35);
+  pointer-events: none;
+}
+
+/* ===== v0.7.8: carpetas del menú lateral, ordenar arrastrando (src/carpetas.js) ===== */
+.drawer-item[data-folder] { position: relative; }
+.drawer-item[data-folder] .drawer-link { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.drawer-item.fd-source { opacity: .35; }
+.fd-ghost {
+  position: fixed; z-index: 200; pointer-events: none; display: flex; align-items: center; margin: 0;
+  background: var(--surface-container-high); color: var(--on-surface); border-radius: 24px; opacity: .96;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .3);
+}
+.fd-ghost .drawer-link { background: none !important; }
+.drawer-item.fd-before::before, .drawer-item.fd-after::after {
+  content: ''; position: absolute; left: calc(var(--depth, 0) * 16px + 20px); right: 8px; height: 3px; border-radius: 2px;
+  background: var(--primary); pointer-events: none;
+}
+.drawer-item.fd-before::before { top: -1px; }
+.drawer-item.fd-after::after { bottom: -1px; }
+.drawer-item.fd-inside .drawer-link { background: var(--primary-container); color: var(--on-primary-container); box-shadow: inset 0 0 0 2px var(--primary); }
+.drawer-section.fd-head { color: var(--primary); box-shadow: inset 0 -3px 0 0 var(--primary); border-radius: 4px; }

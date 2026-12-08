@@ -32,6 +32,7 @@ import {
   REPEATS, SNOOZE_MIN, nextOccurrence, formatWhen, initNativeReminders, ensureNativePermissions,
   syncNative, syncWeb, askWebNotifications, showWebNotification,
 } from './reminders.js';
+import { compareFolders, planFolderMove, canDrop as canDropFolder, attachFolderDrag } from './carpetas.js';
 import { initNative, setStatusBar, haptic, minimizeApp, isNative, listenIntents, clipboardWrite, clipboardRead, hideKeyboard, clipboardWriteImage, saveImageToGallery, pinDictateShortcut, apkUpdater, onAppResume } from './native.js';
 import { createUpdater, UPDATE_PREF_KEY, UPDATE_MODES, INTERVAL as UPDATE_INTERVAL } from './actualizar.js';
 import { APP_VERSION, CHANGELOG_URL, getLatestRelease, isNewer, formatDate } from './version.js';
@@ -192,6 +193,7 @@ function closeOverlays() {
     closed = true;
   }
   if ($('#drawer').classList.contains('open')) {
+    folderDrag?.cancel(); // Atrás a mitad de arrastrar una carpeta: se cancela
     $('#drawer').classList.remove('open');
     $('#drawer').setAttribute('aria-hidden', 'true');
     closed = true;
@@ -298,7 +300,8 @@ const noteById = (id) => state.notes.find((n) => n.id === id);
 const folderById = (id) => state.org.folders.find((f) => f.id === id);
 const labelById = (id) => state.org.labels.find((l) => l.id === id);
 const byName = (a, b) => (a.name || '').localeCompare(b.name || '', 'es', { sensitivity: 'base' });
-const childrenOf = (parentId) => state.org.folders.filter((f) => (f.parentId || null) === (parentId || null)).sort(byName);
+// v0.7.8: orden manual de las carpetas (arrastrando en el menú lateral); sin orden, por nombre (src/carpetas.js)
+const childrenOf = (parentId) => state.org.folders.filter((f) => (f.parentId || null) === (parentId || null)).sort(compareFolders);
 
 function descendantsOf(id, seen = new Set()) {
   childrenOf(id).forEach((c) => { if (!seen.has(c.id)) { seen.add(c.id); descendantsOf(c.id, seen); } });
@@ -4195,11 +4198,14 @@ function viewItems() {
 }
 
 function renderDrawer() {
+  // Mientras se arrastra una carpeta no se redibuja (se perdería la fila levantada): se dibuja al soltar
+  if (folderDrag?.isDragging()) { folderDragPending = true; return; }
+  if (!folderDrag) setupFolderDrag();
   const f = state.filter;
   const active = (kind, id) => (f.kind === kind && (id == null || f.id === id) ? ' active' : '');
   const count = (pred) => state.notes.filter(pred).length;
-  const item = (kind, id, ic, label, extra = '', depth = 0) => `
-    <div class="drawer-item${active(kind, id)}" style="--depth:${depth}">
+  const item = (kind, id, ic, label, extra = '', depth = 0, attrs = '') => `
+    <div class="drawer-item${active(kind, id)}" style="--depth:${depth}"${attrs}>
       ${extra}
       <button class="drawer-link ripple" data-kind="${kind}" ${id ? `data-id="${esc(id)}"` : ''}>${ic}<span class="drawer-label">${esc(label)}</span></button>
     </div>`;
@@ -4211,7 +4217,7 @@ function renderDrawer() {
     const toggle = kids
       ? `<button class="drawer-toggle${open ? ' open' : ''}" data-toggle="${esc(fo.id)}" aria-label="${open ? 'Contraer' : 'Expandir'}">${icon('chevron')}</button>`
       : '<span class="drawer-toggle-space"></span>';
-    folders.push(item('folder', fo.id, icon('folder'), fo.name, toggle, depth));
+    folders.push(item('folder', fo.id, icon('folder'), fo.name, toggle, depth, ` data-folder="${esc(fo.id)}"`));
     if (kids && open) walk(fo.id, depth + 1);
   });
   walk(null, 0);
@@ -4222,7 +4228,7 @@ function renderDrawer() {
   $('#drawer-body').innerHTML = `
     <div class="drawer-head">${BRAND}</div>
     ${item('notes', null, icon('note'), 'Notas')}
-    <div class="drawer-section"><span>Carpetas</span><button class="icon-btn small ripple" id="drawer-new-folder" aria-label="Nueva carpeta">${icon('folderAdd')}</button></div>
+    <div class="drawer-section" data-folders-head title="Mantené apretada una carpeta y arrastrala para ordenarla o meterla en otra"><span>Carpetas</span><button class="icon-btn small ripple" id="drawer-new-folder" aria-label="Nueva carpeta">${icon('folderAdd')}</button></div>
     ${folders.join('') || '<p class="drawer-empty">Todavía no hay carpetas</p>'}
     <div class="drawer-section"><span>Etiquetas</span><button class="icon-btn small ripple" id="drawer-new-label" aria-label="Nueva etiqueta">${icon('add')}</button></div>
     ${labels.join('') || '<p class="drawer-empty">Todavía no hay etiquetas</p>'}
@@ -4269,6 +4275,34 @@ function renderDrawer() {
   $('#drawer-copymode').addEventListener('click', () => { closeOverlays(); showCopyModeSettings(); });
   $('#drawer-security')?.addEventListener('click', () => { closeOverlays(); showAccountSecurity(); });
   $('#drawer-admin')?.addEventListener('click', () => { closeOverlays(); showUsersAdmin(); });
+}
+
+/* ---------- Carpetas: ordenar y reorganizar arrastrando en el menú lateral (v0.7.8, src/carpetas.js) ---------- */
+let folderDrag = null; let folderDragPending = false;
+function setupFolderDrag() {
+  folderDrag = attachFolderDrag($('#drawer-body'), $('#drawer'), {
+    canDrop: (id, targetId, zone) => canDropFolder(state.org.folders, id, targetId, zone),
+    onDrop: (id, targetId, zone) => moveFolder(id, targetId, zone),
+    haptic,
+    onEnd: () => { if (folderDragPending) { folderDragPending = false; renderDrawer(); } },
+  });
+}
+
+function moveFolder(id, targetId, zone) {
+  const plan = planFolderMove(state.org.folders, id, targetId, zone);
+  if (!plan) return;
+  const name = folderById(id)?.name || 'Carpeta';
+  plan.changes.forEach((c) => state.repo.saveFolder(c));
+  if (plan.parent && !state.expanded.has(plan.parent)) {
+    state.expanded.add(plan.parent);
+    localStorage.setItem('notas-expanded', JSON.stringify([...state.expanded]));
+  }
+  haptic();
+  const text = !plan.parentChanged ? `Carpeta «${name}» reordenada`
+    : plan.parent ? `«${name}» ahora está dentro de «${folderById(plan.parent)?.name || ''}»`
+      : `«${name}» pasó al primer nivel`;
+  snackbar(text, 'Deshacer', () => plan.prev.forEach((p) => state.repo.saveFolder(p)));
+  renderDrawer();
 }
 
 /* ---------- Carpetas ---------- */
