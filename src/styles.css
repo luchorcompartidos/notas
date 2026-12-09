@@ -1029,11 +1029,14 @@ body:has(#view-editor.active) .snackbar { bottom: calc(var(--toolbar-h) + 12px +
 .nota-audio.nota-audio-loading audio { opacity: .5; }
 .nota-audio.nota-audio-missing audio { display: none; }
 
-/* ===== v0.7.8: Fijadas sobre un tablero de corcho (el título «Fijadas» queda afuera, arriba) ===== */
-/* Solo CSS (gradientes radiales con dos posiciones por color: Chromium 71); se pinta una vez, sin animaciones */
-#grid-pinned {
+/* ===== v0.7.8–v0.7.9: Fijadas sobre un tablero (el título «Fijadas» queda afuera, arriba) ===== */
+/* Solo CSS (gradientes radiales con dos posiciones por color: Chromium 71); se pinta una vez, sin animaciones.
+   v0.7.9: cuatro tableros a elegir en Ajustes (settings/prefs.pinnedBoard → data-tablero de #grid-pinned):
+   «corcho» (clásico, por defecto), «corcho-claro», «corcho-placas» y «limpia» (solo un borde violeta).
+   Los mismos estilos pintan la muestra de cada uno en Ajustes (.tablero-muestra). */
+#grid-pinned, .tablero-muestra {
   --cork: #c69c6d; --cork-d: rgba(92, 58, 24, .38); --cork-l: rgba(255, 236, 200, .32); --frame: #8d5f33;
-  margin: 0 8px 12px; padding: 14px 10px 6px;
+  --pin: radial-gradient(circle at 35% 30%, #ff9e94, #d32f2f 55%, #8e0000);
   border: 5px solid var(--frame); border-radius: 12px;
   background-color: var(--cork);
   background-image:
@@ -1045,16 +1048,85 @@ body:has(#view-editor.active) .snackbar { bottom: calc(var(--toolbar-h) + 12px +
   background-position: 0 0, 4px 3px, 11px 7px, 0 0;
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .22), inset 0 3px 8px rgba(0, 0, 0, .32), 0 1px 3px rgba(0, 0, 0, .25);
 }
-[data-scheme="dark"] #grid-pinned { --cork: #7a5a38; --cork-d: rgba(30, 18, 6, .45); --cork-l: rgba(255, 225, 180, .16); --frame: #4b331c; }
+#grid-pinned { margin: 0 8px 12px; padding: 14px 10px 6px; }
 #grid-pinned.list { margin: 0 auto 12px; width: calc(100% - 16px); max-width: 736px; }
+/* v0.7.9: en la computadora, más corcho a los costados (las tarjetas casi no cambian de ancho);
+   con lugar de sobra, el tablero sale un poco de la columna de las notas */
+@media (min-width: 900px) {
+  #grid-pinned { padding: 16px 22px 8px; }
+  #grid-pinned.list { max-width: 780px; }
+}
+@media (min-width: 1150px) { #grid-pinned:not(.list) { margin: 0 -14px 14px; } }
+[data-scheme="dark"] #grid-pinned, [data-scheme="dark"] .tablero-muestra { --cork: #7a5a38; --cork-d: rgba(30, 18, 6, .45); --cork-l: rgba(255, 225, 180, .16); --frame: #4b331c; }
+
+/* Corcho claro: grano fino, marco de pino con filete y chinches de colores */
+#grid-pinned[data-tablero="corcho-claro"], .tablero-muestra[data-tablero="corcho-claro"] {
+  --cork: #dcc196; --cork-d: rgba(120, 82, 38, .34); --cork-l: rgba(255, 248, 230, .45); --frame: #d4a86a;
+  --pin: radial-gradient(circle at 35% 30%, #90caf9, #1e88e5 55%, #0d47a1);
+  background-image:
+    radial-gradient(circle, var(--cork-d) 0 .8px, transparent 1.3px),
+    radial-gradient(circle, var(--cork-l) 0 .8px, transparent 1.3px),
+    radial-gradient(circle, var(--cork-d) 0 1.1px, transparent 1.7px),
+    radial-gradient(ellipse at 70% 20%, rgba(255, 255, 255, .2), transparent 60%);
+  background-size: 4px 5px, 5px 4px, 13px 11px, 100% 100%;
+  background-position: 0 0, 2px 2px, 6px 4px, 0 0;
+  box-shadow: inset 0 0 0 1px rgba(110, 70, 20, .45), inset 0 2px 6px rgba(0, 0, 0, .22), 0 1px 3px rgba(0, 0, 0, .22);
+}
+#grid-pinned[data-tablero="corcho-claro"] .card:nth-child(3n+2) { --pin: radial-gradient(circle at 35% 30%, #fff59d, #fbc02d 55%, #a17400); }
+#grid-pinned[data-tablero="corcho-claro"] .card:nth-child(3n) { --pin: radial-gradient(circle at 35% 30%, #a5d6a7, #43a047 55%, #1b5e20); }
+[data-scheme="dark"] #grid-pinned[data-tablero="corcho-claro"], [data-scheme="dark"] .tablero-muestra[data-tablero="corcho-claro"] {
+  --cork: #8a6c45; --cork-d: rgba(35, 22, 8, .42); --cork-l: rgba(255, 235, 200, .18); --frame: #9a7445;
+}
+
+/* Corcho en placas: placas cuadradas con juntas, marco de aluminio y chinches verdes */
+#grid-pinned[data-tablero="corcho-placas"], .tablero-muestra[data-tablero="corcho-placas"] {
+  --cork: #b8875a; --cork-d: rgba(80, 48, 18, .4); --cork-l: rgba(255, 230, 190, .28); --frame: #a9afb5; --seam: rgba(70, 40, 12, .45);
+  --pin: radial-gradient(circle at 35% 30%, #b9f6ca, #2e7d32 55%, #0b3d0f);
+  background-image:
+    linear-gradient(90deg, var(--seam) 1px, transparent 1px),
+    linear-gradient(var(--seam) 1px, transparent 1px),
+    radial-gradient(circle, var(--cork-d) 0 1px, transparent 1.6px),
+    radial-gradient(circle, var(--cork-l) 0 .9px, transparent 1.5px),
+    radial-gradient(circle, var(--cork-d) 0 1.6px, transparent 2.4px);
+  background-size: 96px 96px, 96px 96px, 7px 6px, 8px 9px, 29px 23px;
+  background-position: -1px -1px, -1px -1px, 0 0, 3px 4px, 9px 13px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .55), inset 0 3px 7px rgba(0, 0, 0, .3), 0 1px 3px rgba(0, 0, 0, .25);
+}
+[data-scheme="dark"] #grid-pinned[data-tablero="corcho-placas"], [data-scheme="dark"] .tablero-muestra[data-tablero="corcho-placas"] {
+  --cork: #6e5032; --cork-d: rgba(25, 14, 4, .48); --cork-l: rgba(255, 220, 170, .14); --frame: #5f656b; --seam: rgba(10, 5, 0, .55);
+}
+
+/* Limpia: sin corcho ni chinches; solo un borde violeta (mismo grosor) sobre el fondo de la app */
+#grid-pinned[data-tablero="limpia"], .tablero-muestra[data-tablero="limpia"] {
+  border-color: var(--primary); background: none; box-shadow: none;
+}
+#grid-pinned[data-tablero="limpia"] { padding-top: 10px; }
+#grid-pinned[data-tablero="limpia"] .card::after, .tablero-muestra[data-tablero="limpia"]::after { display: none; }
+#grid-pinned[data-tablero="limpia"] .card:not([data-color]) { border-color: var(--outline-variant); }
+#grid-pinned[data-tablero="limpia"] .card:not(.selected):not(.drop-before):not(.drop-after) { box-shadow: none; }
+
 /* Las notas, «clavadas» con una chinche */
 #grid-pinned .card:not([data-color]) { border-color: rgba(0, 0, 0, .14); }
 #grid-pinned .card:not(.selected):not(.drop-before):not(.drop-after) { box-shadow: 0 2px 4px rgba(0, 0, 0, .28), 0 1px 1px rgba(0, 0, 0, .18); }
 #grid-pinned .card::after {
   content: ''; position: absolute; top: -5px; left: 50%; width: 11px; height: 11px; margin-left: -5.5px; border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #ff9e94, #d32f2f 55%, #8e0000); box-shadow: 0 2px 2px rgba(0, 0, 0, .35);
+  background: var(--pin); box-shadow: 0 2px 2px rgba(0, 0, 0, .35);
   pointer-events: none;
 }
+
+/* Muestra de cada tablero en Ajustes: una notita con su chinche */
+.tablero-muestra {
+  position: relative; flex: 0 0 auto; margin-left: auto; width: 64px; height: 42px; border-width: 3px; border-radius: 8px;
+}
+.tablero-muestra::before {
+  content: ''; position: absolute; left: 50%; top: 9px; width: 26px; height: 18px; margin-left: -13px; border-radius: 3px;
+  background: var(--surface); border: 1px solid rgba(0, 0, 0, .14); box-shadow: 0 1px 2px rgba(0, 0, 0, .3);
+}
+.tablero-muestra::after {
+  content: ''; position: absolute; left: 50%; top: 6px; width: 7px; height: 7px; margin-left: -3.5px; border-radius: 50%;
+  background: var(--pin); box-shadow: 0 1px 1px rgba(0, 0, 0, .35);
+}
+.tablero-muestra[data-tablero="limpia"]::before { border-color: var(--outline-variant); box-shadow: none; }
 
 /* ===== v0.7.8: carpetas del menú lateral, ordenar arrastrando (src/carpetas.js) ===== */
 .drawer-item[data-folder] { position: relative; }

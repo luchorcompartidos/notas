@@ -1,5 +1,5 @@
 // Editor real de ANote (createEditor de src/editor.js) con Tiptap y ProseMirror reales; sin Yjs.
-import { createEditor, runCommand, setModos, modosDe, plegar, pliegueDe, erroresDe, irAError, capturarFormato, aplicarFormato, palabraEn } from '../../src/editor.js';
+import { createEditor, runCommand, setModos, modosDe, plegar, pliegueDe, erroresDe, irAError, capturarFormato, aplicarFormato, palabraEn, refrescarCorrector, CORRECTOR_KEY } from '../../src/editor.js';
 import { aWhatsApp } from '../../src/whatsapp.js';
 window.ed = createEditor(document.getElementById('ed'), { ydoc: null, onUpdate() {}, onState() {}, reminderIds: () => new Set() });
 window.runCommand = runCommand;
@@ -14,6 +14,7 @@ window.erroresDe = () => erroresDe(ed).lista.map(({ msg, nro }) => `${nro}: ${ms
 window.irAError = (i) => irAError(ed, i);
 window.setModos = (m) => setModos(ed, m);  // { lang, nros, sinCortar, errores }
 window.modosDe = () => { const { lang, nros, sinCortar, total } = modosDe(ed); return { lang, nros, sinCortar, total }; };
+window.corrector = (on) => { localStorage.setItem(CORRECTOR_KEY, on ? 'on' : 'off'); refrescarCorrector(ed); return ed.view.dom.getAttribute('spellcheck'); };
 // Pone el contenido y la selección: «|» marca el cursor; «[» y «]» una selección.
 window.setDoc = (html) => {
   const M = '\u2603';

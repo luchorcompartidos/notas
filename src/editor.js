@@ -114,6 +114,19 @@ export function checkTaskItem(editor, id) {
 // versiones viejas de ANote... que no lo conocen lo dejan en la nota (con un tipo de nodo nuevo, y-prosemirror lo
 // borraría al abrirla) y lo muestran como una imagen rota. Acá se dibuja un reproductor.
 const PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+/* v0.7.9: corrector ortográfico (el del navegador o el teclado del equipo), apagable por dispositivo en «Ajustes».
+   Marca las palabras que no existen en ninguno de los idiomas activados en el equipo (p. ej. español e inglés).
+   Después de cambiarlo, refrescarCorrector(editor) vuelve a calcular los atributos del editor. */
+export const CORRECTOR_KEY = 'notas-corrector';
+export function correctorActivo() { try { return localStorage.getItem(CORRECTOR_KEY) !== 'off'; } catch { return true; } }
+export function refrescarCorrector(editor) {
+  if (!editor || editor.isDestroyed) return;
+  editor.view.dispatch(editor.state.tr.setMeta('addToHistory', false));
+  // Chrome vuelve a revisar todo el texto recién al salir y volver a entrar al editor
+  const dom = editor.view.dom;
+  if (document.activeElement === dom && correctorActivo()) { dom.blur(); dom.focus({ preventScroll: true }); }
+}
+
 export const AUDIO_ALT = 'Audio del dictado';
 export const isAudioSrc = (src) => typeof src === 'string' && (src.startsWith('aud:') || src.startsWith('data:audio/'));
 export const audioInfo = (attrs) => {
@@ -2166,7 +2179,7 @@ const ModosNota = Extension.create({
           // v0.7.4: el modo «Texto de WhatsApp» es texto común (letra normal, con corrector) con las marcas a la vista.
           const a = m.lang && !esWhatsApp(m.lang)
             ? { spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', translate: 'no', class: `modo-codigo lang-${m.lang}` }
-            : { spellcheck: 'true', autocapitalize: 'sentences', autocorrect: 'on', ...(m.lang ? { class: 'modo-wa lang-whatsapp' } : {}) };
+            : { spellcheck: correctorActivo() ? 'true' : 'false', autocapitalize: 'sentences', autocorrect: 'on', ...(m.lang ? { class: 'modo-wa lang-whatsapp' } : {}) };
           if (m.nros) {
             a.class = `${a.class || ''} con-nros${m.sinCortar ? ' sin-cortar' : ''}`.trim();
             a.style = `--nro-dig:${Math.max(2, String(m.total || 1).length)}`;

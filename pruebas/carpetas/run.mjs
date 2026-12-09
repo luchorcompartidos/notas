@@ -88,4 +88,45 @@ await p.screenshot({ path: '/tmp/carpetas-prueba/4-corcho-oscuro.png' });
 const lab = await p.$$eval('.section-label', (l) => l.map((x) => getComputedStyle(x).textTransform + ':' + x.textContent));
 ok(lab.join() === 'uppercase:Fijadas,uppercase:General', `títulos: ${lab}`);
 ok(await p.evaluate(() => { const l = document.querySelector('#pinned-wrap .section-label').getBoundingClientRect(); const g = document.getElementById('grid-pinned').getBoundingClientRect(); return l.bottom <= g.top; }), 'el título «Fijadas» queda afuera del corcho');
+
+// ---------- v0.7.9: tableros de Fijadas (corcho clásico, claro, en placas y limpia), en la computadora ----------
+const BOARDS = ['corcho', 'corcho-claro', 'corcho-placas', 'limpia'];
+const pc = async (w) => {
+  await p.setViewport({ width: w, height: 640 });
+  await p.goto('http://localhost:8767/fijadas.html'); await sleep(150);
+  await p.evaluate(() => ['grid-pinned', 'grid-others'].forEach((id) => { const g = document.getElementById(id); g.append(...[...g.children].map((c) => c.cloneNode(true))); }));
+};
+const medir = () => p.evaluate(() => {
+  const g = document.getElementById('grid-pinned'), gr = g.getBoundingClientRect(), cs = getComputedStyle(g);
+  const c = g.querySelector('.card').getBoundingClientRect(), o = document.querySelector('#grid-others .card').getBoundingClientRect();
+  const col = document.getElementById('pinned-wrap').getBoundingClientRect();
+  return { gw: gr.width, colw: col.width, lado: c.left - gr.left - parseFloat(cs.borderLeftWidth), cw: c.width, ow: o.width,
+    scroll: document.documentElement.scrollWidth > innerWidth, borde: cs.borderTopWidth + ' ' + cs.borderTopColor, fondo: cs.backgroundImage,
+    pin: getComputedStyle(g.querySelector('.card'), '::after').display };
+});
+await pc(1280);
+let m = await medir();
+ok(m.gw > m.colw && m.lado >= 20, `PC 1280: el corcho sale de la columna (${m.gw}px > ${m.colw}px) y deja ${m.lado.toFixed(0)}px de corcho al costado`);
+ok(Math.abs(m.cw - m.ow) <= 12, `PC 1280: las tarjetas fijadas casi no cambian de ancho (${m.cw.toFixed(0)}px; «General»: ${m.ow.toFixed(0)}px)`);
+ok(!m.scroll, 'PC 1280: sin desplazamiento horizontal');
+for (const sch of ['light', 'dark']) {
+  await p.evaluate((x) => document.documentElement.setAttribute('data-scheme', x), sch);
+  for (const k of BOARDS) {
+    await p.evaluate((k) => { document.getElementById('grid-pinned').dataset.tablero = k; }, k); await sleep(60);
+    await p.screenshot({ path: `/tmp/carpetas-prueba/5-pc-${k}-${sch}.png`, clip: { x: 0, y: 0, width: 1280, height: 420 } });
+  }
+}
+await p.evaluate(() => document.documentElement.setAttribute('data-scheme', 'light'));
+m = await medir();
+ok(m.borde === '5px rgb(103, 80, 164)' && m.fondo === 'none' && m.pin === 'none', `limpia: borde violeta de 5px, sin corcho ni chinches (${m.borde}, ${m.fondo}, ${m.pin})`);
+for (const w of [960, 1100]) { await pc(w); m = await medir(); ok(!m.scroll && m.lado >= 20, `PC ${w}: sin desplazamiento horizontal, ${m.lado.toFixed(0)}px de corcho al costado`); }
+await p.setViewport({ width: 420, height: 760 });
+await p.goto('http://localhost:8767/fijadas.html'); await sleep(150);
+m = await medir();
+ok(!m.scroll && m.lado >= 9, `celular: como antes (${m.lado.toFixed(0)}px de corcho al costado, sin desplazamiento horizontal)`);
+// Muestras de Ajustes
+await p.evaluate((B) => { document.body.innerHTML = '<div class="picker-list" style="width:380px;padding:12px">' + B.map((k) => `<button class="picker-item set-opt"><span class="radio"></span><span><strong>${k}</strong><br><small>descripción</small></span><span class="tablero-muestra" data-tablero="${k}"></span></button>`).join('') + '</div>'; }, BOARDS);
+await sleep(80); await p.screenshot({ path: '/tmp/carpetas-prueba/6-muestras.png', clip: { x: 0, y: 0, width: 410, height: 300 } });
+await p.evaluate(() => document.documentElement.setAttribute('data-scheme', 'dark')); await sleep(60);
+await p.screenshot({ path: '/tmp/carpetas-prueba/6-muestras-oscuro.png', clip: { x: 0, y: 0, width: 410, height: 300 } });
 await b.close();

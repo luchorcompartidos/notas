@@ -13,6 +13,7 @@ import {
   selMerge, selSplit, cellMergeInfo, mergeCursor, splitCursor,
   isAudioSrc, formatDuration, insertAudioAfter, fixAudioDuration, setModos, modosDe,
   plegar, pliegueDe, erroresDe, irAError, capturarFormato, aplicarFormato, palabraEn,
+  CORRECTOR_KEY, correctorActivo, refrescarCorrector,
 } from './editor.js';
 import { LENGUAJES, nombreLenguaje, esLenguaje, esWhatsApp } from './codigo.js';
 import { aWhatsApp } from './whatsapp.js';
@@ -569,6 +570,7 @@ function renderList() {
 
   if (!searching && f.kind === 'notes') $('#list-title').innerHTML = BRAND; else $('#list-title').textContent = filterTitle();
   fillGrid($('#grid-pinned'), pinned);
+  $('#grid-pinned').dataset.tablero = boardStyle(); // v0.7.9: corcho clásico, claro, en placas o limpia (Ajustes)
   fillGrid($('#grid-others'), others);
   $('#pinned-wrap').hidden = pinned.length === 0;
   $('#others-label').hidden = pinned.length === 0 || others.length === 0;
@@ -4859,6 +4861,33 @@ function renderSelectActions() {
 }
 $('#btn-select-close').addEventListener('click', clearSelection);
 
+/* ---------- v0.7.9: tablero de Fijadas y corrector ortográfico (se eligen en Ajustes) ---------- */
+// El tablero es por cuenta (settings/prefs.pinnedBoard); el corrector, por dispositivo (localStorage, CORRECTOR_KEY).
+const BOARDS = [
+  ['corcho', 'Corcho clásico', 'Marco de madera oscura y chinches rojas. Es la opción por defecto.'],
+  ['corcho-claro', 'Corcho claro', 'Grano fino, marco de pino y chinches de colores.'],
+  ['corcho-placas', 'Corcho en placas', 'Placas con juntas, marco de aluminio y chinches verdes.'],
+  ['limpia', 'Limpia', 'Sin corcho ni chinches: solo un borde violeta, sobre el fondo de la app.'],
+];
+function boardStyle() {
+  const k = state.org?.settings?.pinnedBoard;
+  return BOARDS.some(([x]) => x === k) ? k : 'corcho';
+}
+// El corrector lo pone el navegador (PC) o el teclado (Android): ANote solo lo prende o lo apaga y explica dónde
+// se eligen los idiomas.
+function spellHelp() {
+  if (isNative || /Android/i.test(navigator.userAgent)) {
+    return 'En Android lo hace el corrector del teclado: en los Ajustes de Android → Sistema → Idiomas e introducción de texto → Corrector ortográfico (en Android 5 y 6: Ajustes → Idioma e introducción de texto), activalo con el de Gboard; y en Gboard → Idiomas, agregá «Español (Latinoamérica)» e «Inglés». Marca mientras escribís; tocando la palabra subrayada aparecen las sugerencias.';
+  }
+  return 'En la computadora lo hace el navegador: en Chrome, Configuración → Idiomas → Revisión ortográfica, activá «Español (Argentina)» (o «Español (Latinoamérica)») e «Inglés»; en Edge, Configuración → Idiomas → Revisión ortográfica. Con clic derecho sobre la palabra subrayada aparecen las sugerencias y «Agregar al diccionario».';
+}
+function applySpellcheck() {
+  const t = $('#note-title');
+  if (t) t.spellcheck = correctorActivo();
+  refrescarCorrector(editor);
+}
+applySpellcheck();
+
 /* ---------- Ajustes (v0.6.1): dictado por voz y accesos a los demás ajustes ---------- */
 // Los ajustes se guardan por cuenta en settings/prefs (valen en todos los dispositivos). Los ítems sueltos del menú
 // lateral (papelera, título automático, copiar celdas) siguen ahí; acá hay además un acceso a cada uno.
@@ -4883,6 +4912,15 @@ function showSettings() {
       : `<strong>Audio original:</strong> en este equipo no se puede guardar. ${esc(aud.reason)}`}</p>
     ${isNative ? `<div class="picker-list"><button class="picker-item ripple set-opt set-go" id="set-pin">${icon('mic')}<span><strong>Agregar «Dictar nota» a la pantalla de inicio</strong><br><small>Un toque y empezás a dictar una nota nueva. También está al mantener apretado el ícono de ANote (Android 7.1 o más) y en el widget «Nota rápida».</small></span></button></div>`
       : '<p class="sheet-text set-audio">Si instalaste ANote... como app desde el navegador, mantené apretado su ícono: aparece «Dictar nota».</p>'}
+    <h3 class="sheet-sub">Área de Fijadas</h3>
+    <p class="sheet-text">Cómo se ve el tablero donde quedan las notas fijadas (vale en todos tus dispositivos).</p>
+    <div class="picker-list">${BOARDS.map(([k, title, desc]) => `<button class="picker-item ripple set-opt" data-board="${k}"><span class="radio${boardStyle() === k ? ' on' : ''}"></span><span><strong>${title}</strong><br><small>${desc}</small></span><span class="tablero-muestra" data-tablero="${k}" aria-hidden="true"></span></button>`).join('')}</div>
+    <h3 class="sheet-sub">Corrector ortográfico</h3>
+    <p class="sheet-text">Subraya en rojo las palabras que no existen en ninguno de los idiomas activados en el corrector del equipo (por ejemplo, español e inglés: una palabra se marca solo si no existe en ninguno de los dos). ${spellHelp()}</p>
+    <div class="picker-list">
+      <button class="picker-item ripple set-opt" data-spell="on"><span class="radio${correctorActivo() ? ' on' : ''}"></span><span><strong>Marcar las palabras que no existen</strong><br><small>En el título y el texto de las notas (no en el modo código). Es la opción por defecto.</small></span></button>
+      <button class="picker-item ripple set-opt" data-spell="off"><span class="radio${correctorActivo() ? '' : ' on'}"></span><span><strong>No marcar nada</strong><br><small>Solo en este dispositivo.</small></span></button>
+    </div>
     <h3 class="sheet-sub">Actualizaciones</h3>
     <p class="sheet-text">Versión instalada: <strong>v${esc(APP_VERSION)}</strong>. ANote... busca una versión nueva al abrirla, al volver a ella y cada media hora.${isNative ? ' La versión nueva se descarga dentro de la app y queda lista para instalar con un toque (Android siempre pide confirmar).' : ' En la web alcanza con recargar.'}</p>
     ${isNative ? `<div class="picker-list">
@@ -4919,6 +4957,20 @@ function showSettings() {
       else if (r === 'unsupported') snackbar('El lanzador de este equipo no deja agregar accesos directos: usá el widget «Nota rápida»');
       else snackbar('No se pudo agregar el acceso directo');
     });
+    body.querySelectorAll('[data-board]').forEach((b) => b.addEventListener('click', () => {
+      const k = b.dataset.board;
+      save({ pinnedBoard: k });
+      body.querySelectorAll('[data-board] .radio').forEach((x) => x.classList.toggle('on', x.closest('[data-board]') === b));
+      $('#grid-pinned').dataset.tablero = k;
+      snackbar(`Área de Fijadas: ${BOARDS.find(([x]) => x === k)[1]}`);
+    }));
+    body.querySelectorAll('[data-spell]').forEach((b) => b.addEventListener('click', () => {
+      const on = b.dataset.spell === 'on';
+      try { localStorage.setItem(CORRECTOR_KEY, on ? 'on' : 'off'); } catch { /* sin almacenamiento */ }
+      body.querySelectorAll('[data-spell] .radio').forEach((x) => x.classList.toggle('on', x.closest('[data-spell]') === b));
+      applySpellcheck();
+      snackbar(on ? 'Corrector ortográfico activado en este dispositivo' : 'Corrector ortográfico apagado en este dispositivo');
+    }));
     body.querySelectorAll('[data-upd]').forEach((b) => b.addEventListener('click', () => {
       const mode = b.dataset.upd;
       try { localStorage.setItem(UPDATE_PREF_KEY, mode); } catch { /* sin almacenamiento */ }
