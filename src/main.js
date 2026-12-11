@@ -871,7 +871,7 @@ async function openNote(id, { push = true, isNew = false, meta = {} } = {}) {
   $('#table-bar').hidden = true;
   $('#view-editor').classList.remove('in-table');
   hideSelBars();
-  $('#note-title').value = n?.title || '';
+  $('#note-title').value = n?.title || c.presetTitle || '';
   $('#editor-scroll').scrollTop = 0;
   paintEditorChrome();
   setView('editor');
@@ -885,6 +885,10 @@ async function openNote(id, { push = true, isNew = false, meta = {} } = {}) {
   await session.ready();
   if (token !== openToken) { session.destroy(); return; }
 
+  // v0.7.12: título precargado (Ajustes → Título precargado), solo en notas nuevas en blanco.
+  if (c.isNew && c.presetTitle && session.isEmpty && !session.titleText.length && document.activeElement !== $('#note-title')) {
+    applyTextDiff(session.titleText, c.presetTitle);
+  }
   // Notas creadas antes de la sincronización (o la de bienvenida): su contenido pasa a Yjs.
   const needsSeed = session.isEmpty && (c.legacy || c.seedTitle);
   if (needsSeed && c.seedTitle) applyTextDiff(session.titleText, c.seedTitle);
@@ -949,11 +953,13 @@ async function closeSession() {
     if (state.current !== c) return;
   }
   clearTimeout(summaryTimer);
-  let empty = c.isNew && !editor && !$('#note-title').value.trim();
+  const tituloIni = $('#note-title').value.trim();
+  let empty = c.isNew && !editor && (!tituloIni || (c.presetTitle && tituloIni === c.presetTitle.trim()));
   if (editor) {
     const title = $('#note-title').value;
     const s = summarize(editor.getJSON(), editor.getText({ blockSeparator: '\n' }));
-    empty = !title.trim() && !s.preview && !s.thumb && !s.checks.total && !s.tables;
+    const soloPrecargado = c.isNew && c.presetTitle && title.trim() === c.presetTitle.trim();
+    empty = (!title.trim() || soloPrecargado) && !s.preview && !s.thumb && !s.checks.total && !s.tables;
     // Título automático: nota nueva que se cierra sin título (si la opción está activada)
     if (c.isNew && !empty && !title.trim() && c.session && myRole(noteById(c.id)) !== 'view') {
       const auto = autoTitleFor(s.text);
@@ -2264,10 +2270,11 @@ async function newVoiceNote() {
   const meta = f.kind === 'folder' ? { folders: [f.id] } : f.kind === 'label' ? { labels: [f.id] } : f.kind === 'templates' ? { template: true } : {};
   const id = state.repo.create();
   if (Object.keys(meta).length) state.repo.setMeta(id, meta);
-  $('#note-title').value = '';
+  const preset = presetTitle();
+  $('#note-title').value = preset;
   delete $('#view-editor').dataset.color;
   setView('editor');
-  await openNote(id, { isNew: true, meta });
+  await openNote(id, { isNew: true, meta: preset ? { ...meta, presetTitle: preset } : meta });
   if (state.current?.id === id && editor) startVoice({ newNote: true });
 }
 
@@ -4993,6 +5000,7 @@ function showSettings() {
     <h3 class="sheet-sub">Otros ajustes</h3>
     <div class="picker-list">
       ${go('trash', 'history', 'Plazo de la papelera', trash)}
+      ${go('newtitle', 'title', 'Título precargado en notas nuevas', st.newTitleOn && st.newTitleText ? `«${st.newTitleText}»` : 'Desactivado')}
       ${go('autotitle', 'title', 'Título automático', st.autoTitleOn ? 'Activado' : 'Desactivado')}
       ${go('copymode', 'copy', 'Copiar celdas de tablas', COPY_MODE_LABEL[copyModeDefault()].replace(/^./, (c) => c.toUpperCase()))}
     </div>
@@ -5040,7 +5048,7 @@ function showSettings() {
       if (mode !== 'nunca') checkUpdates({ force: true });
     }));
     body.querySelector('#set-upd-now').addEventListener('click', () => { closeOverlays(); checkUpdatesNow(); });
-    const open = { trash: showTrashSettings, autotitle: showAutoTitleSettings, copymode: showCopyModeSettings };
+    const open = { trash: showTrashSettings, newtitle: showPresetTitleSettings, autotitle: showAutoTitleSettings, copymode: showCopyModeSettings };
     body.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => {
       closeOverlays();
       setTimeout(() => open[b.dataset.go](), 150);
@@ -5060,6 +5068,52 @@ function showTrashSettings() {
       closeOverlays();
       snackbar('Plazo de la papelera guardado');
     }));
+  });
+}
+
+/* ---------- Título precargado en notas nuevas (v0.7.12) ---------- */
+// Por cuenta (settings/prefs: newTitleOn, newTitleText). Vale para las notas nuevas en blanco (botón +, «Dictar nota»,
+// accesos directos «Nota»/«Lista»); no para plantillas, fotos ni lo compartido, que traen lo suyo. Si se cierra la nota
+// sin agregar nada más que ese título, se descarta como cualquier nota vacía.
+function presetTitle() {
+  const st = state.org?.settings || {};
+  return st.newTitleOn && st.newTitleText ? String(st.newTitleText) : '';
+}
+function focusTitleAtEnd() {
+  const t = $('#note-title');
+  t.focus();
+  try { t.setSelectionRange(t.value.length, t.value.length); } catch { /* sin selección */ }
+}
+function showPresetTitleSettings() {
+  const st = state.org.settings;
+  const cur = { on: !!st.newTitleOn, text: st.newTitleText ?? '' };
+  const save = (patch) => { state.repo.saveSettings(patch); Object.assign(state.org.settings, patch); };
+  openSheet(`<h2 class="sheet-title">Título precargado</h2>
+    <p class="sheet-text">Al crear una nota nueva, el título ya viene con este texto y el cursor queda al final, para seguir escribiendo. Si cerrás la nota sin agregar nada, se descarta como siempre. Vale en todos tus dispositivos.</p>
+    <button class="picker-item ripple at-switch" id="pt-on" role="switch" aria-checked="${cur.on}"><span>Precargar el título</span><span class="spacer"></span><span class="switch${cur.on ? ' on' : ''}"></span></button>
+    <div id="pt-opts" class="at-opts${cur.on ? '' : ' off'}">
+      <label class="field"><span>Texto del título (se respetan los espacios del final)</span><input type="text" id="pt-text" value="${esc(cur.text)}" placeholder="Ej.: Idea - " autocomplete="off"></label>
+      <p class="sheet-text">No se aplica a las notas desde plantilla, desde una foto o compartidas desde otra app.</p>
+    </div>`, (body) => {
+    const paint = () => {
+      body.querySelector('#pt-on').setAttribute('aria-checked', String(cur.on));
+      body.querySelector('.switch').classList.toggle('on', cur.on);
+      body.querySelector('#pt-opts').classList.toggle('off', !cur.on);
+    };
+    const input = body.querySelector('#pt-text');
+    body.querySelector('#pt-on').addEventListener('click', () => {
+      cur.on = !cur.on; save({ newTitleOn: cur.on }); paint();
+      if (cur.on && !cur.text.trim()) input.focus();
+      snackbar(cur.on ? 'Título precargado activado' : 'Título precargado desactivado');
+    });
+    let t = null;
+    input.addEventListener('input', () => {
+      cur.text = input.value;
+      state.org.settings.newTitleText = cur.text; // vale ya para la próxima nota, aunque todavía no se haya guardado
+      clearTimeout(t); t = setTimeout(() => save({ newTitleText: cur.text }), 500);
+    });
+    input.addEventListener('change', () => { clearTimeout(t); cur.text = input.value; save({ newTitleText: cur.text }); });
+    paint();
   });
 }
 
@@ -6033,7 +6087,8 @@ async function runIntent(data) {
   if (data.kind === 'note' || data.kind === 'list') {
     const legacy = data.kind === 'list' ? LIST_HTML : null;
     const id = state.repo.create(legacy ? { legacy } : {});
-    openNote(id, { isNew: true, meta: legacy ? { legacy } : {} });
+    const preset = presetTitle();
+    openNote(id, { isNew: true, meta: { ...(legacy ? { legacy } : {}), ...(preset ? { presetTitle: preset } : {}) } });
     return;
   }
   if (data.kind === 'link') { openNoteLink(data.url); return; }
@@ -6884,12 +6939,14 @@ function init() {
     const meta = f.kind === 'folder' ? { folders: [f.id] } : f.kind === 'label' ? { labels: [f.id] } : f.kind === 'templates' ? { template: true } : {};
     const id = state.repo.create();
     if (Object.keys(meta).length) state.repo.setMeta(id, meta);
+    const preset = presetTitle();
     // Mostrar el editor y enfocar el título dentro del mismo toque: así el teclado se abre en el celular.
-    $('#note-title').value = '';
+    $('#note-title').value = preset;
     delete $('#view-editor').dataset.color;
     setView('editor');
-    $('#note-title').focus();
-    openNote(id, { isNew: true, meta });
+    focusTitleAtEnd();
+    openNote(id, { isNew: true, meta: preset ? { ...meta, presetTitle: preset } : meta });
+    if (preset) focusTitleAtEnd();
   });
 
   $('#fab-voice').addEventListener('click', newVoiceNote);
