@@ -14,19 +14,19 @@
 | URL publicada | https://luchorcompartidos.github.io/notas/ |
 | Tipo | Web + Android (Capacitor, un solo código) |
 | Estado | En uso |
-| Última versión (Release) | v0.7.10 — 2026-12-11 |
+| Última versión (Release) | v0.7.11 — 2026-12-11 |
 | Se conecta con | Firebase, proyecto **notas-pro-2026** (plan gratuito Spark; Firestore en modo producción). Planillas usa el mismo proyecto: `firestore.rules` trae su bloque al final |
 | Dispositivos viejos (Android 5/6) | **Sí** (un solo APK universal, mínimo Android 5.0; anda en el celular, la tablet Android 6.0.1 y la Bangho Android 5.0). Qué sumó cada versión: `DESARROLLO-TECNICO.md`, sección D («Dispositivos viejos: qué sumó cada versión») |
 | Guías del repo home que aplican | `ESTANDAR-VERSIONES.md`; de `GUIA-TECNICA.md`: «Entorno de Claude para probar», «Firebase: reglas pegadas a mano», «Web instalable (PWA)», «Fechas "hoy" en JavaScript», «PDF descargado directo» (solo si la tarea toca ese tema); `APK-DISPOSITIVOS-VIEJOS.md` (cambios de compilación, compatibilidad o pruebas en las tablets) |
 
 ## 2. Etapa actual
-**Pruebas del usuario (v0.4.0–v0.7.10)**
-- Objetivo: que el usuario pruebe lo hecho y corregir lo que salga. Lo último: ampliar, copiar y cortar imágenes (v0.7.10).
+**Pruebas del usuario (v0.4.0–v0.7.11)**
+- Objetivo: que el usuario pruebe lo hecho y corregir lo que salga. Lo último: ampliar, copiar y cortar imágenes (v0.7.10–v0.7.11).
 - En curso: nada a medio hacer en el código.
 
 ## 3. Pendientes (en orden: el primero es la próxima tarea)
 Los pasos detallados de cada prueba están en `DESARROLLO-TECNICO.md`, sección B1 (mismo número).
-0. El usuario prueba ampliar, copiar y cortar imágenes (v0.7.10) en el celular y las tablets (en la web de la PC ya lo verificó Claude) — listo cuando: el usuario cuenta el resultado y se corrige lo que salga.
+0. El usuario prueba ampliar, copiar y cortar imágenes (v0.7.10–v0.7.11) en el celular y las tablets (en la web de la PC ya lo verificó Claude) — listo cuando: el usuario cuenta el resultado y se corrige lo que salga.
 1. El usuario prueba los tableros de Fijadas y el corrector ortográfico (v0.7.9), en la PC, el celular y las tablets — listo cuando: el usuario cuenta el resultado y se corrige lo que salga.
 2. Prueba del corcho y las carpetas arrastrando (v0.7.8).
 3. Prueba de elegir texto arrastrando y las manijas de Android (v0.7.6–v0.7.7).
@@ -52,7 +52,7 @@ Resumen; el detalle de cada una está en `DESARROLLO-TECNICO.md`, sección A (in
 - **Sin servicios pagos:** OCR con Tesseract.js local; dictado con el reconocedor de Android/navegador; corrector = el del navegador/teclado.
 - **Plugins propios sin dependencias** para lo nativo (`Portapapeles`, `Voz`, `Actualizador`).
 - **Versiones:** cada pedido define el tipo de Release (casi siempre Patch). Si hay otras preguntas pendientes, el tipo se pregunta al final; si no, se avanza con Patch y se avisa el número.
-- 2026-12-11 Imágenes (v0.7.10): visor a todo el ancho y nítido (tamaño real, no `scale`), doble clic lo abre, «Cortar imagen», y Ctrl+C/Ctrl+X con la imagen elegida escriben la imagen misma en el portapapeles del sistema (sin cancelar la copia del editor).
+- 2026-12-11 Imágenes (v0.7.10): visor a todo el ancho y nítido (tamaño real, no `scale`), doble clic lo abre, «Cortar imagen», y Ctrl+C/Ctrl+X con la imagen elegida escriben la imagen misma en el portapapeles del sistema (sin cancelar la copia del editor). Con el visor abierto, las teclas son solo del visor (v0.7.11).
 - 2026-12-11 Documentación con la mecánica `CLAUDE.md` (DESARROLLO.md corto, historial en `CHANGELOG.md`, detalle en `DESARROLLO-TECNICO.md`) — para que cada chat cueste menos.
 
 ## 5. Datos técnicos de esta app

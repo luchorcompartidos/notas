@@ -73,6 +73,10 @@ for (let i = 0; i < 10; i++) await p.keyboard.press('-');
 const a4 = await p.evaluate(() => { const v = t.getViewer(); return { s: v.s, h: v.bh * v.s, y: v.y }; });
 ok(Math.abs(a4.h - 700) < 2 && a4.y === 0, `alejar hasta verla entera (alto = pantalla): ${JSON.stringify(a4)}`);
 await p.screenshot({ path: '/tmp/img-prueba/alta-3.png' });
+// Las teclas no llegan a la nota de atrás (antes «−» reemplazaba la imagen elegida).
+const leaked = await p.evaluate(() => { let n = 0; const f = () => { n++; }; const pm = document.querySelector('.ProseMirror'); pm.addEventListener('keydown', f); ['-', '+', 'a'].forEach((key) => pm.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))); pm.removeEventListener('keydown', f); return n; });
+await p.keyboard.press('a'); await p.keyboard.press('-');
+ok(leaked === 0, `con el visor abierto las teclas no llegan a la nota: ${leaked}`);
 await p.keyboard.press('Escape');
 
 // v0.7.10: doble clic en la imagen de la nota abre el visor.

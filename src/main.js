@@ -1838,10 +1838,18 @@ function openImageViewer(img) {
   if (pic.complete && pic.naturalWidth) fit(); else pic.addEventListener('load', fit, { once: true });
   v.onResize = () => fit();
   window.addEventListener('resize', v.onResize);
+  // Con el visor abierto, las teclas son del visor (v0.7.10): antes «+» y «−» llegaban también a la nota de atrás
+  // y, con la imagen elegida, la reemplazaban. Ctrl+C copia la imagen.
+  document.activeElement?.blur?.();
   v.onKey = (e) => {
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
-    else if (e.key === '+' || e.key === '=') zoomAt(vw() / 2, vh() / 2, v.s * 1.4);
-    else if (e.key === '-') zoomAt(vw() / 2, vh() / 2, v.s / 1.4);
+    const k = e.key;
+    const mod = e.ctrlKey || e.metaKey;
+    if (k === 'Tab' || (mod && !/^[cC+=\-]$/.test(k)) || e.altKey) return; // atajos del navegador/sistema
+    e.preventDefault(); e.stopPropagation();
+    if (k === 'Escape') close();
+    else if (mod && (k === 'c' || k === 'C')) imageAction('copy', img);
+    else if (k === '+' || k === '=') zoomAt(vw() / 2, vh() / 2, v.s * 1.4);
+    else if (k === '-') zoomAt(vw() / 2, vh() / 2, v.s / 1.4);
   };
   document.addEventListener('keydown', v.onKey, true);
   el.querySelector('.iv-close').addEventListener('click', close);
