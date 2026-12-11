@@ -106,4 +106,4 @@ También se puede lanzar a mano: *Actions → CI → Run workflow* y elegir el t
   `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`). Su SHA-1 está registrada en Firebase.
 - `config/google-services.json` configura Firebase en Android (inicio de sesión nativo con Google).
 
-- Para retomar el desarrollo: `DESARROLLO.md` (resumen) y `DESARROLLO-TECNICO.md` (detalle).
+- Para retomar el desarrollo: `CLAUDE.md` (flujo de trabajo; importa `DESARROLLO.md`, lo vigente), `CHANGELOG.md` (historial) y `DESARROLLO-TECNICO.md` (detalle por secciones).
