@@ -1601,6 +1601,30 @@ function bindImagePress() {
     e.stopPropagation();
     insertImageFile(file, { pasted: true });
   }, true);
+  // Ctrl+C / Ctrl+X (o Copiar/Cortar del sistema) con una imagen elegida (v0.7.10): además de lo que copia el
+  // editor (sirve para pegar dentro de ANote si el navegador no deja copiar imágenes), se copia la imagen misma
+  // al portapapeles del sistema, para pegarla en cualquier app. Cortar la saca de la nota (lo hace el editor).
+  const onCopyCut = (e) => {
+    if (!editor || isSelecting()) return;
+    const sel = editor.state.selection;
+    if (sel.node?.type.name !== 'image') return;
+    const img = editor.view.nodeDOM(sel.from);
+    const source = img?.tagName === 'IMG' ? imageSourceOf(img) : null;
+    if (!source) return;
+    const cut = e.type === 'cut';
+    if (cut && !editor.isEditable) e.preventDefault(); // nota de solo lectura: se copia, no se corta
+    copyImageSource(source).then((ok) => {
+      if (ok) snackbar(cut && editor?.isEditable ? 'Imagen cortada: pegala en otra nota o en otra app' : 'Imagen copiada: pegala en otra nota o en otra app');
+    });
+  };
+  host.addEventListener('copy', onCopyCut, true);
+  host.addEventListener('cut', onCopyCut, true);
+  host.addEventListener('dblclick', (e) => {
+    const img = imgOf(e.target);
+    if (!img || img.classList.contains('img-loading') || img.classList.contains('img-missing')) return;
+    e.preventDefault();
+    openImageViewer(img);
+  });
   host.addEventListener('contextmenu', (e) => {
     const img = e.shiftKey ? null : imgOf(e.target);
     if (!img) return;
@@ -1634,6 +1658,7 @@ function openImageMenu(x, y, img) {
   openMenu({ getBoundingClientRect: () => ({ left: x, right: x, top: y, bottom: y, width: 0, height: 0 }) }, [
     { label: `${icon('zoomIn')} Ver en grande${wait}`, disabled: !loaded, onClick: () => openImageViewer(img) },
     { label: `${icon('copy')} Copiar imagen${wait}`, disabled: !loaded, onClick: () => imageAction('copy', img) },
+    ...(editor?.isEditable ? [{ label: `${icon('cut')} Cortar imagen${wait}`, disabled: !loaded, onClick: () => imageAction('cut', img) }] : []),
     { label: `${icon('download')} ${isNative ? 'Guardar en la galería' : 'Descargar imagen'}${wait}`, disabled: !loaded, onClick: () => imageAction('save', img) },
     { label: `${icon('share')} Enviar imagen…${wait}`, disabled: !loaded, onClick: () => imageAction('send', img) },
     { divider: true },
@@ -1701,16 +1726,33 @@ function imageFileName(type) {
   return `${base}.${type === 'image/png' ? 'png' : 'jpg'}`;
 }
 
+// Copia la imagen al portapapeles del sistema (v0.5.4; Cortar y Ctrl+C/Ctrl+X, v0.7.10).
+// En la web tiene que ser PNG; en el APK, JPEG (pesa menos). Se achica a 2400 px como mucho.
+function copyImageSource(source) {
+  const type = isNative ? 'image/jpeg' : 'image/png';
+  const blob = imageToBlob(source, type, 2400, 0.92);
+  blob.then((b) => { lastCopiedImage = b; }, () => {});
+  return clipboardWriteImage(blob, isNative ? 'imagen-anote.jpg' : 'imagen-anote.png');
+}
+
+// Saca de la nota la imagen que empieza en pos (para «Cortar»).
+function deleteImageAt(pos) {
+  if (!editor?.isEditable) return;
+  const node = editor.state.doc.nodeAt(pos);
+  if (!node || node.type.name !== 'image') return;
+  editor.view.dispatch(editor.state.tr.delete(pos, pos + node.nodeSize).scrollIntoView());
+}
+
 async function imageAction(kind, img) {
   const source = imageSourceOf(img);
   if (!source) { snackbar('La imagen todavía no está cargada'); return; }
-  if (kind === 'copy') {
-    // En la web tiene que ser PNG; en el APK, JPEG (pesa menos). Se achica a 2400 px como mucho.
-    const type = isNative ? 'image/jpeg' : 'image/png';
-    const blob = imageToBlob(source, type, 2400, 0.92);
-    blob.then((b) => { lastCopiedImage = b; }, () => {});
-    const ok = await clipboardWriteImage(blob, isNative ? 'imagen-anote.jpg' : 'imagen-anote.png');
-    snackbar(ok ? 'Imagen copiada: pegala en otra nota o en otra app' : 'Este navegador no deja copiar imágenes. Probá con «Descargar imagen» o «Enviar imagen…»');
+  if (kind === 'copy' || kind === 'cut') {
+    const cut = kind === 'cut' && editor?.isEditable;
+    const pos = cut ? imagePos(img, null) : null;
+    const ok = await copyImageSource(source);
+    if (cut && ok && pos != null) deleteImageAt(pos);
+    snackbar(ok ? (cut ? 'Imagen cortada: pegala en otra nota o en otra app' : 'Imagen copiada: pegala en otra nota o en otra app')
+      : 'Este navegador no deja copiar imágenes. Probá con «Descargar imagen» o «Enviar imagen…»');
     return;
   }
   let blob;
@@ -1767,21 +1809,27 @@ function openImageViewer(img) {
   const v = { el, objUrl, s: 1, x: 0, y: 0, bw: 0, bh: 0, onKey: null, onResize: null };
   viewer = v;
   const vw = () => el.clientWidth; const vh = () => el.clientHeight;
-  const apply = () => { pic.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.s})`; };
+  // Se cambia el tamaño real (no scale): así el navegador la dibuja nítida a cualquier zoom (v0.7.10).
+  const apply = () => {
+    pic.style.width = `${v.bw * v.s}px`; pic.style.height = `${v.bh * v.s}px`;
+    pic.style.transform = `translate(${v.x}px, ${v.y}px)`;
+  };
+  const minS = () => Math.min(1, vh() / (v.bh || 1)); // alejar hasta ver la imagen entera
   const clamp = () => {
     const w = v.bw * v.s; const h = v.bh * v.s;
     v.x = w <= vw() ? (vw() - w) / 2 : Math.min(0, Math.max(vw() - w, v.x));
     v.y = h <= vh() ? (vh() - h) / 2 : Math.min(0, Math.max(vh() - h, v.y));
   };
+  // Arranca ocupando todo el ancho de la pantalla (v0.7.10); si es más alta que la pantalla, se ve desde arriba
+  // y se desplaza arrastrando o con la rueda. Con ×1 = todo el ancho; se puede alejar hasta verla entera.
   const fit = () => {
     const nw = pic.naturalWidth || 1; const nh = pic.naturalHeight || 1;
-    const k = Math.min(vw() / nw, vh() / nh);
-    v.bw = nw * k; v.bh = nh * k; v.s = 1;
-    pic.style.width = `${v.bw}px`; pic.style.height = `${v.bh}px`;
+    const k = vw() / nw;
+    v.bw = nw * k; v.bh = nh * k; v.s = 1; v.x = 0; v.y = 0;
     clamp(); apply();
   };
   const zoomAt = (px, py, s2) => {
-    const s = Math.min(8, Math.max(1, s2));
+    const s = Math.min(8, Math.max(minS(), s2));
     v.x = px - (px - v.x) * (s / v.s);
     v.y = py - (py - v.y) * (s / v.s);
     v.s = s; clamp(); apply();
@@ -1823,7 +1871,7 @@ function openImageViewer(img) {
       const [a, b] = [...pts.values()];
       const d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
       zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, pinch.s * (d / pinch.d));
-    } else if (pts.size === 1 && v.s > 1) {
+    } else if (pts.size === 1 && (v.bw * v.s > vw() || v.bh * v.s > vh())) {
       v.x += dx; v.y += dy; clamp(); apply();
     }
   });
@@ -1833,11 +1881,16 @@ function openImageViewer(img) {
     if (pts.size < 2) pinch = null;
     if (e.type !== 'pointerup' || pts.size || moved || e.target.closest('.iv-bar')) return;
     const now = Date.now();
-    if (now - lastTap < 320) { lastTap = 0; zoomAt(e.clientX, e.clientY, v.s > 1.05 ? 1 : 2.5); } else lastTap = now;
+    if (now - lastTap < 320) { lastTap = 0; zoomAt(e.clientX, e.clientY, Math.abs(v.s - 1) > 0.05 ? 1 : 2.5); } else lastTap = now;
   };
   stage.addEventListener('pointerup', up);
   stage.addEventListener('pointercancel', up);
-  stage.addEventListener('wheel', (e) => { e.preventDefault(); zoomAt(e.clientX, e.clientY, v.s * (e.deltaY < 0 ? 1.15 : 1 / 1.15)); }, { passive: false });
+  // Rueda: si la imagen es más alta que la pantalla, la desplaza; Ctrl + rueda (o pellizcar en el touchpad) acerca.
+  stage.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    if (!e.ctrlKey && v.bh * v.s > vh() + 1) { v.y -= e.deltaY; v.x -= e.deltaX; clamp(); apply(); return; }
+    zoomAt(e.clientX, e.clientY, v.s * (e.deltaY < 0 ? 1.15 : 1 / 1.15));
+  }, { passive: false });
 }
 
 // Posición (en el documento) del nodo imagen que se dibuja con ese <img>; si ya no está, la primera imagen con el mismo src.

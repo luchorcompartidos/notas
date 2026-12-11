@@ -1,8 +1,13 @@
 // Dependencias de mentira para probar el bloque de imágenes de main.js fuera de la app.
 const isNative = false;
-const editor = null;
+let editor = null; // la prueba de Cortar / Ctrl+C pone uno de mentira
+const $ = (q) => document.querySelector(q);
+const isSelecting = () => false;
+let imgMenuAt = 0; let cellMenuAt = 0;
+const openImageMenu = () => {}; const haptic = () => {}; const ocrSupported = () => true;
+const insertImageFile = (f) => { window.pasted = f.type; };
 const state = { current: { title: 'Mi nota: prueba/1' } };
-const imagePos = () => null;
+const imagePos = () => (editor ? 5 : null);
 const originalOf = () => null;
 const icon = (n) => `<svg viewBox="0 0 24 24" width="24" height="24"><path d=""/></svg><i>${n}</i>`;
 const snackbar = (m) => { (window.snacks = window.snacks || []).push(m); };

@@ -5,6 +5,7 @@
 
 ## Versiones
 
+- v0.7.10 (2026-12-11) — Imágenes: el visor arranca ocupando todo el ancho (nítido al acercar; las altas se desplazan; se puede alejar hasta verla entera), doble clic/doble toque la abre, «Cortar imagen» en el menú y Ctrl+C/Ctrl+X con la imagen elegida copian la imagen misma al portapapeles del sistema.
 - v0.7.9 (2026-12-09) — Tablero de Fijadas más ancho en la PC; «Ajustes → Área de Fijadas» (Corcho clásico, Corcho claro, Corcho en placas, Limpia con borde violeta) y «Ajustes → Corrector ortográfico» (el del navegador/teclado, apagable, con la ayuda para español + inglés).
 - v0.7.8 (2026-12-08) — Fijadas sobre un tablero de corcho (con chinche en cada nota), «Otras» → «General» y carpetas del menú lateral ordenables y reorganizables arrastrando, con Deshacer.
 - v0.7.7 (2026-12-06) — Manijas de Android: con algo elegido, el editor ya no corre la selección cuando una manija cae al lado de una imagen, entre bloques o en el margen de una viñeta (Chrome sacaba las manijas); la casilla no se puede elegir.
