@@ -19,7 +19,8 @@ export const formatMB = (bytes) => (bytes > 0 ? `${(bytes / 1048576).toFixed(1).
  *  getLatest(): Promise<{tag, apk, apkSize, cached?}|null>
  *  isNewer(tag): boolean
  *  native: null (web) o { estado(), descargar({url, version, tamano}), cancelar(), instalar({version}), limpiar(), onProgreso(cb) }
- *  ui: { show({text, action, onAction}), hide(), snack(text, action, onAction), reload(), openUrl(url) }
+ *  ui: { show({text, action, onAction}), hide(), snack(text, action, onAction), reload(), openUrl(url),
+ *        autoReload?(tag): boolean (web: recargó sola), installed?(): boolean (web instalada) }
  *  getMode(): 'wifi' | 'siempre' | 'nunca'
  *  now(): number
  */
@@ -128,7 +129,13 @@ export function createUpdater(deps) {
       return r ? 'al-dia' : 'sin-datos';
     }
     if (!native) {
-      ui.show({ text: `Hay una versión nueva (${r.tag}), recargá.`, action: 'Recargar', onAction: () => ui.reload() });
+      // v0.8.0: al abrir, si llegó una copia vieja y todavía no se tocó nada, recarga sola (una vez por versión;
+      // la decisión de «recién abierta y sin tocar» la toma ui.autoReload). Con datos guardados (sin conexión), no.
+      if (!r.cached && ui.autoReload?.(r.tag)) return 'recargando';
+      const text = ui.installed?.()
+        ? `Hay una versión nueva (${r.tag}): tocá Recargar (o cerrá y volvé a abrir la app).`
+        : `Hay una versión nueva (${r.tag}), recargá.`;
+      ui.show({ text, action: 'Recargar', onAction: () => ui.reload() });
       announce(r.tag, `Hay una versión nueva de ANote... (${r.tag})`, 'Recargar', () => ui.reload());
       return 'aviso';
     }

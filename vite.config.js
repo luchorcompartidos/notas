@@ -18,11 +18,15 @@ function serviceWorker() {
       });
       try { readdirSync('public').forEach((f) => { if (statSync(`public/${f}`).isFile()) files.add(`./${f}`); }); } catch { /* sin carpeta public */ }
       files.delete('./sw.js');
+      // v0.8.0 (estándar «Actualización según la plataforma», plantilla/sw.js del repo home): todo lo propio que no
+      // lleva hash en el nombre (página, manifest, íconos, OCR) va PRIMERO A LA RED revalidando la caché HTTP
+      // (cache: 'no-cache': GitHub Pages guarda 10 min); la copia guardada, solo sin conexión. Los archivos de
+      // assets/ llevan hash (cambian de nombre en cada versión): primero la caché. Se registra como sw.js?v=<versión>.
       const source = `/* Notas ${version}: archivos de la app para usarla sin conexión */
 const CACHE = 'notas-${version}';
 const FILES = ${JSON.stringify([...files])};
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k.startsWith('notas-') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
@@ -31,16 +35,20 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   const url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== self.location.origin) return;
-  if (req.mode === 'navigate') {
-    // Página: primero la red (para tener la última versión); sin conexión, la guardada
-    e.respondWith(fetch(req).then((res) => { caches.open(CACHE).then((c) => c.put('./index.html', res.clone())); return res; })
-      .catch(() => caches.match('./index.html')));
+  const pagina = req.mode === 'navigate';
+  if (!pagina && url.pathname.includes('/assets/')) {
+    e.respondWith(caches.match(req).then((hit) => hit || fetch(req).then((res) => {
+      if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
+      return res;
+    })));
     return;
   }
-  e.respondWith(caches.match(req).then((hit) => hit || fetch(req).then((res) => {
-    if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
+  const red = pagina ? new Request(req.url, { cache: 'no-cache', credentials: 'same-origin' }) : new Request(req, { cache: 'no-cache' });
+  e.respondWith(fetch(red).then((res) => {
+    if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(pagina ? './index.html' : req, copy)); }
     return res;
-  })));
+  }).catch(async () => (await caches.match(pagina ? './index.html' : req, { ignoreSearch: true }))
+    || (pagina && await caches.match('./')) || new Response('', { status: 504 })));
 });
 `;
       this.emitFile({ type: 'asset', fileName: 'sw.js', source });

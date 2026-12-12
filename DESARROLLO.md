@@ -14,18 +14,19 @@
 | URL publicada | https://luchorcompartidos.github.io/notas/ |
 | Tipo | Web + Android (Capacitor, un solo código) |
 | Estado | En uso |
-| Última versión (Release) | v0.7.12 — 2026-12-11 |
+| Última versión (Release) | v0.8.0 — 2026-12-12 |
 | Se conecta con | Firebase, proyecto **notas-pro-2026** (plan gratuito Spark; Firestore en modo producción). Planillas y LISTAS (repo listas) usan el mismo proyecto: `firestore.rules` trae sus bloques al final (el de LISTAS, el último) |
 | Dispositivos viejos (Android 5/6) | **Sí** (un solo APK universal, mínimo Android 5.0; anda en el celular, la tablet Android 6.0.1 y la Bangho Android 5.0). Qué sumó cada versión: `DESARROLLO-TECNICO.md`, sección D («Dispositivos viejos: qué sumó cada versión») |
 | Guías del repo home que aplican | `ESTANDAR-VERSIONES.md`; de `GUIA-TECNICA.md`: «Entorno de Claude para probar», «Firebase: reglas pegadas a mano», «Web instalable (PWA)», «Fechas "hoy" en JavaScript», «PDF descargado directo» (solo si la tarea toca ese tema); `APK-DISPOSITIVOS-VIEJOS.md` (cambios de compilación, compatibilidad o pruebas en las tablets) |
 
 ## 2. Etapa actual
-**Pruebas del usuario (v0.4.0–v0.7.12)**
-- Objetivo: que el usuario pruebe lo hecho y corregir lo que salga. Lo último: título precargado en notas nuevas (v0.7.12).
+**Pruebas del usuario (v0.4.0–v0.8.0)**
+- Objetivo: que el usuario pruebe lo hecho y corregir lo que salga. Lo último: actualización según la plataforma en la web (v0.8.0).
 - En curso: nada a medio hacer en el código.
 
 ## 3. Pendientes (en orden: el primero es la próxima tarea)
 Los pasos detallados de cada prueba están en `DESARROLLO-TECNICO.md`, sección B1 (mismo número).
+000. El usuario prueba la actualización según la plataforma (v0.8.0) con la web, la web instalada y el APK abiertos (pasos en B1, paso 000) — listo cuando: al salir una Release nueva aparece el aviso; al abrir la web después, carga sola la última; el APK lleva a instalar la nueva.
 00. El usuario prueba el título precargado en notas nuevas (v0.7.12) en la PC, el celular y las tablets (pasos en B1, paso 00) — listo cuando: el usuario cuenta el resultado y se corrige lo que salga.
 0. El usuario prueba ampliar, copiar y cortar imágenes (v0.7.10–v0.7.11) en el celular y las tablets (en la web de la PC ya lo verificó Claude) — listo cuando: el usuario cuenta el resultado y se corrige lo que salga.
 1. El usuario prueba los tableros de Fijadas y el corrector ortográfico (v0.7.9), en la PC, el celular y las tablets — listo cuando: el usuario cuenta el resultado y se corrige lo que salga.
@@ -55,6 +56,7 @@ Resumen; el detalle de cada una está en `DESARROLLO-TECNICO.md`, sección A (in
 - **Versiones:** cada pedido define el tipo de Release (casi siempre Patch). Si hay otras preguntas pendientes, el tipo se pregunta al final; si no, se avanza con Patch y se avisa el número.
 - 2026-12-11 Imágenes (v0.7.10): visor a todo el ancho y nítido (tamaño real, no `scale`), doble clic lo abre, «Cortar imagen», y Ctrl+C/Ctrl+X con la imagen elegida escriben la imagen misma en el portapapeles del sistema (sin cancelar la copia del editor). Con el visor abierto, las teclas son solo del visor (v0.7.11).
 - 2026-12-11 Título precargado (v0.7.12): ajuste por cuenta (`newTitleOn` + `newTitleText` en settings/prefs), en Ajustes → Otros ajustes. Solo notas nuevas en blanco (botón +, «Dictar nota», accesos directos «Nota»/«Lista»); no plantillas, fotos, OCR ni compartidos. Cursor al final del título. Si la nota se cierra con solo ese título, se descarta como vacía. Apagado = comportamiento anterior.
+- 2026-12-12 Actualización según la plataforma (v0.8.0, `ESTANDAR-VERSIONES.md` del repo home): ANote... no pega `plantilla/version-bloque.html` (su aviso propio de `src/actualizar.js` es el mismo para la web y el APK, y en el APK el bloque pediría «recargá»); toma sus reglas: en la web, recarga sola al abrir si llegó una copia vieja (primeros 8 s, sin tocar nada, una vez por versión), texto «cerrá y volvé a abrir la app» en la web instalada, recarga con `?v=`. Service worker (lo genera `vite.config.js`) con la regla de `plantilla/sw.js`: lo propio sin hash, primero de la red (`cache: 'no-cache'`); `assets/` (con hash), primero de la caché; registrado como `sw.js?v=<versión>`. El APK ya consultaba al abrir, al volver y cada 30 min (v0.7.5).
 - 2026-12-12 Reglas publicadas solas: `.github/workflows/publicar-reglas.yml` (plantilla del repo home) publica `firestore.rules` en notas-pro-2026 con cada push que lo cambie (o Run workflow). Es el único archivo de reglas del proyecto (ANote..., Planillas y LISTAS): no instalar este flujo en los repos planillas ni listas. Requiere el secreto `FIREBASE_REGLAS_SA` en este repo (ver «Firebase: reglas publicadas solas» de `GUIA-TECNICA.md`).
 - 2026-12-11 Documentación con la mecánica `CLAUDE.md` (DESARROLLO.md corto, historial en `CHANGELOG.md`, detalle en `DESARROLLO-TECNICO.md`) — para que cada chat cueste menos.
 

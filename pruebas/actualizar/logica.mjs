@@ -162,5 +162,30 @@ const last = (log) => log.shows[log.shows.length - 1];
 }
 check(formatMB(13631488) === '13 MB' && formatMB(14000000) === '13,4 MB' && formatMB(0) === '', '15 formatMB');
 
+// 16. Web (v0.8.0): recién abierta y sin tocar → recarga sola; si no, aviso; instalada → texto de la app instalada
+{
+  const mkWeb = (release, { auto = true, inst = false } = {}) => {
+    const log = { shows: [], autos: [], snacks: 0 };
+    const u = createUpdater({
+      getLatest: async () => release, isNewer: newer('0.7.12'), native: null, now: () => 0,
+      ui: { show: (o) => log.shows.push(o), hide() {}, snack: () => log.snacks++, reload() {}, openUrl() {},
+        autoReload: (tag) => { log.autos.push(tag); return auto; }, installed: () => inst },
+    });
+    return { u, log };
+  };
+  const N = { tag: 'v0.8.0' };
+  let x = mkWeb(N);
+  check(await x.u.check({ force: true }) === 'recargando' && x.log.autos[0] === 'v0.8.0' && !x.log.shows.length, '16 recarga sola');
+  x = mkWeb(N, { auto: false });
+  check(await x.u.check({ force: true }) === 'aviso' && /recargá/.test(x.log.shows[0].text), '16 aviso si no recarga');
+  x = mkWeb({ ...N, cached: true });
+  check(await x.u.check({ force: true }) === 'aviso' && !x.log.autos.length, '16 sin conexión no recarga');
+  x = mkWeb(N, { auto: false, inst: true });
+  await x.u.check({ force: true });
+  check(/cerrá y volvé a abrir la app/.test(x.log.shows[0].text), '16 texto web instalada');
+  x = mkWeb({ tag: 'v0.7.12' });
+  check(await x.u.check({ force: true }) === 'al-dia' && !x.log.autos.length, '16 al día no recarga');
+}
+
 console.log(`Actualizaciones: ${ok} bien, ${fail} mal`);
 process.exit(fail ? 1 : 0);

@@ -5,6 +5,7 @@
 
 ## Versiones
 
+- v0.8.0 (2026-12-12) — Actualización según la plataforma (web): recarga sola al abrir si llegó una copia vieja, aviso para la web instalada, service worker con la página y los archivos sin hash primero de la red.
 - v0.7.12 (2026-12-11) — Ajuste «Título precargado en notas nuevas»: texto configurable que aparece en el título al crear una nota en blanco.
 - v0.7.11 (2026-12-11) — Visor de imágenes: las teclas ya no llegan a la nota de atrás (antes «+»/«−» podían reemplazar la imagen elegida por un signo); Ctrl+C en el visor copia la imagen.
 - v0.7.10 (2026-12-11) — Imágenes: el visor arranca ocupando todo el ancho (nítido al acercar; las altas se desplazan; se puede alejar hasta verla entera), doble clic/doble toque la abre, «Cortar imagen» en el menú y Ctrl+C/Ctrl+X con la imagen elegida copian la imagen misma al portapapeles del sistema.

@@ -4156,6 +4156,21 @@ function maybeWelcome() {
 
 /* ---------- Actualizaciones (v0.7.5: al abrir, al volver a la app y cada media hora; el APK se baja solo) ---------- */
 // Lógica en actualizar.js; acá solo el aviso (#update-banner), los avisos de abajo y el plugin del APK (native.js).
+// v0.8.0 (web): recarga sola al abrir si llegó una copia vieja, solo en los primeros 8 s y si todavía no se tocó
+// nada (así no se pierde lo que se esté escribiendo), una sola vez por versión (si Pages todavía no publicó, queda el aviso).
+const OPEN_T0 = Date.now(); let openTouched = false;
+['pointerdown', 'keydown', 'input'].forEach((ev) => window.addEventListener(ev, () => { openTouched = true; }, { capture: true, passive: true }));
+const webInstalled = () => !!(window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+// La marca ?v= de la recarga ya cumplió (saltear la caché): se saca de la dirección para que no quede en favoritos
+try { const u0 = new URL(location.href); if (u0.searchParams.has('v')) { u0.searchParams.delete('v'); history.replaceState(history.state, '', u0.pathname + u0.search + u0.hash); } } catch { /* sin history */ }
+function reloadFresh() { const u = new URL(location.href); u.searchParams.set('v', Date.now()); location.replace(u); }
+function autoReloadWeb(tag) {
+  if (isNative || openTouched || Date.now() - OPEN_T0 > 8000) return false;
+  const k = 'notas-auto-recarga';
+  try { if (sessionStorage.getItem(k) === tag) return false; sessionStorage.setItem(k, tag); } catch { return false; }
+  reloadFresh();
+  return true;
+}
 const updatePref = () => { try { const v = localStorage.getItem(UPDATE_PREF_KEY); return UPDATE_MODES.includes(v) ? v : 'wifi'; } catch { return 'wifi'; } };
 const updater = createUpdater({
   getLatest: async () => { const r = await getLatestRelease(); if (r) state.release = r; return r; },
@@ -4172,7 +4187,9 @@ const updater = createUpdater({
     },
     hide() { $('#update-banner').hidden = true; },
     snack: (text, action, onAction) => snackbar(text, action, onAction),
-    reload: () => location.reload(),
+    reload: () => reloadFresh(),
+    autoReload: (tag) => autoReloadWeb(tag),
+    installed: () => webInstalled(),
     openUrl: (url) => window.open(url, '_blank'),
   },
 });
@@ -6929,7 +6946,8 @@ function init() {
   listenIntents(onIntent);
   // Web: funciona sin conexión (service worker) e instalable como app
   if (!isNative && 'serviceWorker' in navigator && location.protocol === 'https:') {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    // v0.8.0: sw.js?v=<versión>: cada Release cambia la URL y el service worker se reinstala solo
+    navigator.serviceWorker.register(`./sw.js?v=${encodeURIComponent(APP_VERSION)}`, { updateViaCache: 'none' }).catch(() => {});
   }
 
   $('#fab').addEventListener('click', () => {
