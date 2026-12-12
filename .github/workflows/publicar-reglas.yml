@@ -1,0 +1,106 @@
+name: Publicar reglas de Firestore
+# Copiado de la plantilla del repo home. Este archivo de reglas es el ÚNICO del proyecto notas-pro-2026
+# (trae los bloques de ANote..., Planillas y LISTAS): publicarlo desde otro repo borraría el resto.
+# Ejemplo en uso: bandasapps/toque (v0.1.10). Pasos de la credencial: ver plantilla/DESARROLLO.md (Reglas de Firebase).
+
+# Publica firestore.rules en el proyecto de Firebase cada vez que el archivo cambia en main
+# (y a mano: Actions > "Publicar reglas de Firestore" > Run workflow).
+# Usa la API de reglas de Firebase (firebaserules.googleapis.com), sin firebase-tools:
+#   1) crea un "ruleset" con el contenido del archivo (si tiene errores de sintaxis, la API lo rechaza y no se publica nada);
+#   2) lo pone como reglas vigentes de Firestore (release "cloud.firestore");
+#   3) verifica que quedó publicado y deja un resumen en la corrida.
+# Necesita el secreto del repo FIREBASE_REGLAS_SA = el JSON de la clave de una cuenta de servicio del proyecto
+# con el rol "Administrador de reglas de Firebase" (Firebase Rules Admin). Sin el secreto, la corrida avisa y no hace nada.
+# El token se pide directo a Google con la clave (JWT firmado con openssl): no hace falta habilitar ninguna otra API
+# (google-github-actions/auth pedía la "IAM Service Account Credentials API" y un rol extra; se sacó en la v0.1.10).
+
+on:
+  push:
+    branches: [main]
+    paths: ["firestore.rules"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reglas-firestore
+  cancel-in-progress: false
+
+env:
+  PROYECTO: "notas-pro-2026"   # proyecto compartido: ANote..., Planillas y LISTAS
+  ARCHIVO: "firestore.rules"
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verificar el secreto
+        id: sec
+        env:
+          SA: ${{ secrets.FIREBASE_REGLAS_SA }}
+        run: |
+          if [ -z "$SA" ]; then
+            echo "::warning::Falta el secreto FIREBASE_REGLAS_SA (Settings > Secrets and variables > Actions). Las reglas NO se publicaron: pegalas a mano en la consola o cargá el secreto y corré este flujo con Run workflow."
+            echo "ok=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=si" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.sec.outputs.ok == 'si'
+
+      - name: Publicar las reglas
+        if: steps.sec.outputs.ok == 'si'
+        env:
+          SA: ${{ secrets.FIREBASE_REGLAS_SA }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, re, subprocess, sys, tempfile, time, urllib.parse, urllib.request, urllib.error
+          P, A = os.environ["PROYECTO"], os.environ["ARCHIVO"]
+          def b64(b): return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+          def token():
+              sa = json.loads(os.environ["SA"])
+              uri = os.environ.get("TOKEN_URI") or sa.get("token_uri") or "https://oauth2.googleapis.com/token"
+              ahora = int(time.time())
+              cab = b64(json.dumps({"alg": "RS256", "typ": "JWT", "kid": sa.get("private_key_id", "")}).encode())
+              dat = b64(json.dumps({"iss": sa["client_email"], "scope": "https://www.googleapis.com/auth/cloud-platform",
+                                    "aud": uri, "iat": ahora, "exp": ahora + 600}).encode())
+              with tempfile.NamedTemporaryFile("w", suffix=".pem", delete=False) as f: f.write(sa["private_key"]); clave = f.name
+              try:
+                  firma = subprocess.run(["openssl", "dgst", "-sha256", "-sign", clave], input=f"{cab}.{dat}".encode(),
+                                         capture_output=True, check=True).stdout
+              finally:
+                  os.remove(clave)
+              cuerpo = urllib.parse.urlencode({"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+                                               "assertion": f"{cab}.{dat}.{b64(firma)}"}).encode()
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(uri, data=cuerpo)) as r: return json.load(r)["access_token"]
+              except urllib.error.HTTPError as e:
+                  print(f"::error::No se pudo obtener el token de Google (HTTP {e.code}): {e.read().decode(errors='replace')}"); sys.exit(1)
+          T = token()
+          BASE = os.environ.get("REGLAS_API", "https://firebaserules.googleapis.com/v1")
+          RES = os.environ.get("GITHUB_STEP_SUMMARY", "/dev/null")
+          def api(metodo, ruta, cuerpo=None):
+              req = urllib.request.Request(BASE + ruta, method=metodo,
+                  data=None if cuerpo is None else json.dumps(cuerpo).encode(),
+                  headers={"Authorization": "Bearer " + T, "Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req) as r: return json.load(r)
+              except urllib.error.HTTPError as e:
+                  print(f"::error::{metodo} {ruta} -> HTTP {e.code}\n{e.read().decode(errors='replace')}")
+                  sys.exit(1)
+          src = open(A, encoding="utf-8").read()
+          # Este archivo trae varias marcas (una por app): se muestran todas.
+          ver = ", ".join(f"{c} {n}" for c, n in re.findall(r"match /(\w*?)_?reglasVer/\{v\}\s*\{[^}]*v\s*==\s*'([^']+)'", src)) or "?"
+          rs = api("POST", f"/projects/{P}/rulesets", {"source": {"files": [{"name": A, "content": src}]}})
+          nombre = rs["name"]
+          rel = f"projects/{P}/releases/cloud.firestore"
+          api("PATCH", f"/{rel}", {"release": {"name": rel, "rulesetName": nombre}})
+          vig = api("GET", f"/{rel}")
+          if vig.get("rulesetName") != nombre:
+              print(f"::error::El release quedó con {vig.get('rulesetName')} en lugar de {nombre}"); sys.exit(1)
+          msg = f"Reglas de Firestore publicadas en {P} (reglasVer {ver}) · ruleset {nombre.split('/')[-1]}"
+          print(msg)
+          open(RES, "a").write(f"### ✅ {msg}\n")
+          PY
