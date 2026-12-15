@@ -348,5 +348,46 @@ service cloud.firestore {
       allow read, write: if request.auth != null && request.auth.uid == userId;
     }
     // ================= fin LISTAS =================
+
+    // ================= COORDINADOR (repo luchorcompartidos/coordinador) =================
+    // Mismo proyecto. Colecciones con prefijo coord_. Marca de versión: la app lee coord_reglasVer/1.
+    match /coord_reglasVer/{v} {
+      allow get: if v == '1';
+    }
+
+    // ---- Eventos: los crea alguien con sesión; cualquiera con el link (id al azar) los ve ----
+    match /coord_eventos/{ev} {
+      allow get: if true;
+      allow list: if request.auth != null && resource.data.owner == request.auth.uid;
+      allow create: if request.auth != null
+        && request.resource.data.owner == request.auth.uid
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0
+        && request.resource.data.title.size() <= 200
+        && request.resource.data.start is string
+        && request.resource.data.days is int && request.resource.data.days >= 1 && request.resource.data.days <= 21
+        && request.resource.data.h0 is int && request.resource.data.h1 is int
+        && request.resource.data.step in [30, 60, 90, 120];
+      allow update: if request.auth != null
+        && resource.data.owner == request.auth.uid
+        && request.resource.data.owner == request.auth.uid
+        && request.resource.data.days is int && request.resource.data.days >= 1 && request.resource.data.days <= 21;
+      allow delete: if request.auth != null && resource.data.owner == request.auth.uid;
+
+      // ---- Disponibilidad de cada participante (sin cuenta): un documento por persona ----
+      match /disp/{pid} {
+        allow read: if true;
+        allow create, update: if pid.matches('^[A-Za-z0-9]{10,40}$')
+          && exists(/databases/$(database)/documents/coord_eventos/$(ev))
+          && request.resource.data.nombre is string
+          && request.resource.data.nombre.size() > 0
+          && request.resource.data.nombre.size() <= 60
+          && request.resource.data.slots is list
+          && request.resource.data.slots.size() <= 1500;
+        allow delete: if request.auth != null
+          && get(/databases/$(database)/documents/coord_eventos/$(ev)).data.owner == request.auth.uid;
+      }
+    }
+    // ================= fin COORDINADOR =================
   }
 }
