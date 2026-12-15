@@ -355,6 +355,12 @@ service cloud.firestore {
       allow get: if v == '1';
     }
 
+    // Días sueltos del evento (v0.0.2): lista opcional de fechas AAAA-MM-DD, entre 1 y 21, que coincide con days.
+    // Los eventos viejos sin "dates" (rango continuo start + days) siguen valiendo.
+    function coordFechasOk(d) {
+      return !('dates' in d) || (d.dates is list && d.dates.size() >= 1 && d.dates.size() <= 21 && d.dates.size() == d.days);
+    }
+
     // ---- Eventos: los crea alguien con sesión; cualquiera con el link (id al azar) los ve ----
     match /coord_eventos/{ev} {
       allow get: if true;
@@ -367,11 +373,13 @@ service cloud.firestore {
         && request.resource.data.start is string
         && request.resource.data.days is int && request.resource.data.days >= 1 && request.resource.data.days <= 21
         && request.resource.data.h0 is int && request.resource.data.h1 is int
-        && request.resource.data.step in [30, 60, 90, 120];
+        && request.resource.data.step in [30, 60, 90, 120]
+        && coordFechasOk(request.resource.data);
       allow update: if request.auth != null
         && resource.data.owner == request.auth.uid
         && request.resource.data.owner == request.auth.uid
-        && request.resource.data.days is int && request.resource.data.days >= 1 && request.resource.data.days <= 21;
+        && request.resource.data.days is int && request.resource.data.days >= 1 && request.resource.data.days <= 21
+        && coordFechasOk(request.resource.data);
       allow delete: if request.auth != null && resource.data.owner == request.auth.uid;
 
       // ---- Disponibilidad de cada participante (sin cuenta): un documento por persona ----
