@@ -5,6 +5,7 @@
 
 ## Versiones
 
+- v0.8.1 (2026-12-16) — «Fijar las notas nuevas» en Ajustes → Otros ajustes: las notas que crea el usuario ya quedan fijadas (se desfijan desde la nota).
 - v0.8.0 (2026-12-12) — Actualización según la plataforma (web): recarga sola al abrir si llegó una copia vieja, aviso para la web instalada, service worker con la página y los archivos sin hash primero de la red.
 - v0.7.12 (2026-12-11) — Ajuste «Título precargado en notas nuevas»: texto configurable que aparece en el título al crear una nota en blanco.
 - v0.7.11 (2026-12-11) — Visor de imágenes: las teclas ya no llegan a la nota de atrás (antes «+»/«−» podían reemplazar la imagen elegida por un signo); Ctrl+C en el visor copia la imagen.

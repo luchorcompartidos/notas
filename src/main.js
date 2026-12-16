@@ -2054,7 +2054,9 @@ function openOcrSheet({ img = null, src: src0 = null, queue = null, index = 0, f
       setTimeout(() => {
         const legacy = t.split('\n').map((l) => `<p>${esc(l)}</p>`).join('');
         const id = state.repo.create({ title: '', preview: t.slice(0, 500), text: t.slice(0, 20000), legacy });
-        openNote(id, { isNew: true, meta: { legacy, seedTitle: '' } });
+        const pin = pinNewMeta();
+        if (pin.pinned) state.repo.setMeta(id, pin);
+        openNote(id, { isNew: true, meta: { legacy, seedTitle: '', ...pin } });
         snackbar('Nota nueva con el texto de la imagen');
       }, 300);
     });
@@ -2116,6 +2118,7 @@ async function noteFromPhoto(file) {
   rememberOriginal(src, file);
   const f = state.filter;
   const meta = f.kind === 'folder' ? { folders: [f.id] } : f.kind === 'label' ? { labels: [f.id] } : {};
+  Object.assign(meta, pinNewMeta(meta));
   const legacy = `<img src="${src}"><p></p>`;
   state.repo.create({ title: '', preview: '', text: '', legacy }, id);
   if (Object.keys(meta).length) state.repo.setMeta(id, meta);
@@ -2268,6 +2271,7 @@ async function newVoiceNote() {
   haptic();
   const f = state.filter;
   const meta = f.kind === 'folder' ? { folders: [f.id] } : f.kind === 'label' ? { labels: [f.id] } : f.kind === 'templates' ? { template: true } : {};
+  Object.assign(meta, pinNewMeta(meta));
   const id = state.repo.create();
   if (Object.keys(meta).length) state.repo.setMeta(id, meta);
   const preset = presetTitle();
@@ -4857,7 +4861,7 @@ async function copyNotes(ids, { asTemplate = false, fromTemplate = false, meta =
         title, preview: n.preview || '', text: n.text || '', checks: n.checks || { done: 0, total: 0 }, thumb: n.thumb || null, legacy,
       });
       if (asTemplate) state.repo.setMeta(nid, { template: true, color: n.color || 'default' });
-      else if (fromTemplate) state.repo.setMeta(nid, { color: n.color || 'default', ...(meta || {}) });
+      else if (fromTemplate) state.repo.setMeta(nid, { color: n.color || 'default', ...(meta || {}), ...pinNewMeta(meta || {}) });
       else state.repo.setMeta(nid, { color: n.color || 'default', labels: n.labels || [], folders: n.folders || [] });
       created.push({ id: nid, title });
       ok++;
@@ -5015,6 +5019,7 @@ function showSettings() {
     </div>` : ''}
     <div class="picker-list"><button class="picker-item ripple set-opt set-go" id="set-upd-now">${icon('download')}<span><strong>Buscar ahora</strong><br><small>Consulta si hay una versión nueva.</small></span></button></div>
     <h3 class="sheet-sub">Otros ajustes</h3>
+    <button class="picker-item ripple at-switch" id="set-newpin" role="switch" aria-checked="${!!st.newPinnedOn}"><span><strong>Fijar las notas nuevas</strong><br><small>Cada nota que crees ya queda fijada; la podés desfijar desde la nota. Vale en todos tus dispositivos.</small></span><span class="spacer"></span><span class="switch${st.newPinnedOn ? ' on' : ''}"></span></button>
     <div class="picker-list">
       ${go('trash', 'history', 'Plazo de la papelera', trash)}
       ${go('newtitle', 'title', 'Título precargado en notas nuevas', st.newTitleOn && st.newTitleText ? `«${st.newTitleText}»` : 'Desactivado')}
@@ -5064,6 +5069,13 @@ function showSettings() {
       snackbar(mode === 'siempre' ? 'Las versiones nuevas se descargan solas, también con datos' : mode === 'nunca' ? 'Las versiones nuevas solo se avisan' : 'Las versiones nuevas se descargan solas con Wi-Fi');
       if (mode !== 'nunca') checkUpdates({ force: true });
     }));
+    body.querySelector('#set-newpin').addEventListener('click', (e) => {
+      const on = !state.org.settings.newPinnedOn;
+      save({ newPinnedOn: on });
+      e.currentTarget.setAttribute('aria-checked', String(on));
+      e.currentTarget.querySelector('.switch').classList.toggle('on', on);
+      snackbar(on ? 'Las notas nuevas quedan fijadas' : 'Las notas nuevas ya no se fijan solas');
+    });
     body.querySelector('#set-upd-now').addEventListener('click', () => { closeOverlays(); checkUpdatesNow(); });
     const open = { trash: showTrashSettings, newtitle: showPresetTitleSettings, autotitle: showAutoTitleSettings, copymode: showCopyModeSettings };
     body.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => {
@@ -5086,6 +5098,14 @@ function showTrashSettings() {
       snackbar('Plazo de la papelera guardado');
     }));
   });
+}
+
+/* ---------- Notas nuevas ya fijadas (v0.8.1) ---------- */
+// Por cuenta (settings/prefs.newPinnedOn). Vale para las notas que crea el usuario: en blanco (botón +, «Dictar nota»,
+// accesos directos «Nota»/«Lista»), desde una foto, desde el texto de una foto, compartidas desde otra app y desde
+// plantilla. No para plantillas nuevas, copias, importaciones ni notas que comparte otra persona. Se desfija desde la nota.
+function pinNewMeta(meta = {}) {
+  return state.org?.settings?.newPinnedOn && !meta.template ? { pinned: true } : {};
 }
 
 /* ---------- Título precargado en notas nuevas (v0.7.12) ---------- */
@@ -5674,7 +5694,7 @@ async function useTemplate(id) {
   if (!created?.length) return;
   if (f.kind === 'templates' || f.kind === 'archive' || f.kind === 'trash') state.filter = { kind: 'notes' };
   renderList();
-  setTimeout(() => openNote(created[0].id, { meta: { ...meta, template: false } }), 300);
+  setTimeout(() => openNote(created[0].id, { meta: { ...meta, template: false, ...pinNewMeta() } }), 300);
 }
 
 // withPhoto (mantener apretado el botón +, v0.5.3): arriba, «Sacar una foto» y «Elegir una imagen» (leer el texto).
@@ -6104,8 +6124,10 @@ async function runIntent(data) {
   if (data.kind === 'note' || data.kind === 'list') {
     const legacy = data.kind === 'list' ? LIST_HTML : null;
     const id = state.repo.create(legacy ? { legacy } : {});
+    const pin = pinNewMeta();
+    if (pin.pinned) state.repo.setMeta(id, pin);
     const preset = presetTitle();
-    openNote(id, { isNew: true, meta: { ...(legacy ? { legacy } : {}), ...(preset ? { presetTitle: preset } : {}) } });
+    openNote(id, { isNew: true, meta: { ...(legacy ? { legacy } : {}), ...pin, ...(preset ? { presetTitle: preset } : {}) } });
     return;
   }
   if (data.kind === 'link') { openNoteLink(data.url); return; }
@@ -6149,7 +6171,9 @@ async function noteFromShare(data) {
   const legacy = parts.join('');
   const title = subject && subject !== text ? subject.slice(0, 200) : '';
   const id = state.repo.create({ title, preview: text.slice(0, 500), text: text.slice(0, 20000), legacy }, newId);
-  await openNote(id, { isNew: true, meta: { legacy, seedTitle: title } });
+  const pin = pinNewMeta();
+  if (pin.pinned) state.repo.setMeta(id, pin);
+  await openNote(id, { isNew: true, meta: { legacy, seedTitle: title, ...pin } });
   const msg = skipped ? `Nota creada. ${skipped} imagen${skipped > 1 ? 'es' : ''} no entraron (muy pesadas).` : 'Nota creada desde «Compartir»';
   // Leer el texto de las imágenes que llegaron (v0.5.3), con las originales; también se puede después, manteniéndolas apretadas.
   if (srcs.length && ocrSupported()) {
@@ -6955,6 +6979,7 @@ function init() {
     haptic();
     const f = state.filter;
     const meta = f.kind === 'folder' ? { folders: [f.id] } : f.kind === 'label' ? { labels: [f.id] } : f.kind === 'templates' ? { template: true } : {};
+    Object.assign(meta, pinNewMeta(meta));
     const id = state.repo.create();
     if (Object.keys(meta).length) state.repo.setMeta(id, meta);
     const preset = presetTitle();
