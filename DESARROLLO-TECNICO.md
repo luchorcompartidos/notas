@@ -218,6 +218,11 @@
 ### B1. Pruebas de la v0.4.0 a la v0.7.10 (pasadas tal cual desde DESARROLLO.md, sección 3, al migrar a CLAUDE.md, 2026-12-11)
 Los «pasos» de la sección B que se citan abajo (0 a 16) son los de B2. `DESARROLLO.md` lista solo el orden de las pruebas y apunta acá.
 
+00000. **El usuario prueba volver a fijar una nota (v0.8.2)**, en la PC, el celular y las tablets:
+   - Con orden manual (⋮ → Ordenar → Manual) y varias fijadas: desfijar una que esté al medio o al final y volver a fijarla con la chinche de la nota: aparece primera en Fijadas, donde queda la última que fijaste.
+   - Lo mismo con la selección (mantener apretada la tarjeta → Fijar). Si en la selección hay notas que ya estaban fijadas, esas no se mueven.
+   - Con orden por fecha de modificación: lo mismo, la que se vuelve a fijar queda primera. Por creación o por título manda ese criterio.
+   - Crear una nota nueva fijada después: queda primera, por delante de la que se volvió a fijar. En otro dispositivo de la misma cuenta se ve el mismo orden.
 0000. **El usuario prueba «Fijar las notas nuevas» (v0.8.1)**, en la PC, el celular y las tablets:
    - Ajustes → Otros ajustes → prender «Fijar las notas nuevas».
    - Crear una nota con el botón + y escribir algo: la chinche de la nota aparece marcada y, al volver, la nota está en Fijadas. Tocar la chinche dentro de la nota la desfija.
@@ -813,6 +818,7 @@ La tabla completa de versiones está en el `README.md`.
 | v0.7.9 (2026-12-09) | **Tableros de Fijadas y corrector ortográfico** (Patch): en la PC el tablero de Fijadas es más ancho (más corcho a los costados, tarjetas casi iguales); «Ajustes → Área de Fijadas» con Corcho clásico, Corcho claro, Corcho en placas y Limpia (borde violeta), por cuenta; «Ajustes → Corrector ortográfico» (el del navegador/teclado) apagable por dispositivo, con la ayuda para activar español e inglés. `pruebas/carpetas/` (43) y `pruebas/editor/corrector.cjs` (9) |
 | v0.7.10 (2026-12-11) | **Imágenes: ampliar, copiar y cortar** (Patch): visor a todo el ancho y nítido (las altas se desplazan, alejar hasta verla entera), doble clic/doble toque lo abre, «Cortar imagen» y Ctrl+C/Ctrl+X copian la imagen misma al portapapeles del sistema |
 | v0.8.0 (2026-12-12) | **Actualización según la plataforma, web** (Minor): `ui.autoReload` (recarga sola con `?v=` si se abrió hace menos de 8 s y no se tocó nada, una vez por versión en `sessionStorage`), `ui.installed` (texto de la web instalada); service worker de `vite.config.js` con red primero (`cache: 'no-cache'`) salvo `assets/`, `sw.js?v=` + `updateViaCache: 'none'`. `pruebas/actualizar/logica.mjs` (43); service worker probado en Chrome (Release nueva → página y `.js` nuevos; sin conexión, la copia) |
+| v0.8.2 (2026-12-18) | **Volver a fijar** (Patch): `pinNotes()` en `src/main.js` (chinche de la nota y selección) pone `pinned`, `pinnedAt` y `order = -ahora` (orden manual: como una nota recién creada); `sortNotes` por modificación usa el más nuevo entre `updated` y `pinnedAt` para las fijadas (`pinTime`). Las ya fijadas de una selección no se mueven |
 | v0.8.1 (2026-12-16) | **Notas nuevas ya fijadas** (Patch): `settings/prefs.newPinnedOn` (por cuenta), interruptor en Ajustes → Otros ajustes; `pinNewMeta()` en `src/main.js` agrega `pinned: true` al crear (botón +, dictar, accesos directos, foto, texto de foto, compartir, desde plantilla) y lo pasa a `openNote` para que la chinche se vea marcada. No aplica a plantillas nuevas, copias, importaciones ni la nota de bienvenida |
 | v0.7.12 (2026-12-11) | **Título precargado en notas nuevas** (Patch): ajuste por cuenta (`newTitleOn`, `newTitleText`); notas en blanco nuevas; si solo queda ese título, la nota se descarta |
 | v0.7.11 (2026-12-11) | **Visor: teclas solo para el visor** (Patch): «+»/«−» ya no llegan a la nota de atrás; Ctrl+C copia la imagen |

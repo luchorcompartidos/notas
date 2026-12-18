@@ -532,7 +532,8 @@ function sortNotes(list) {
   const mode = state.org.settings.sort || 'updated';
   const title = (n) => (n.title || n.preview || '').trim();
   const cmp = {
-    updated: (a, b) => (b.updated || 0) - (a.updated || 0),
+    // v0.8.2: una fijada cuenta desde que se fijó (si es más nuevo), así la que se vuelve a fijar queda donde la última fijada
+    updated: (a, b) => pinTime(b) - pinTime(a),
     created: (a, b) => (b.created || 0) - (a.created || 0),
     title: (a, b) => title(a).localeCompare(title(b), 'es', { sensitivity: 'base', numeric: true }),
     // Las notas sin orden manual (nuevas) van primero, de la más nueva a la más vieja
@@ -540,6 +541,8 @@ function sortNotes(list) {
   }[mode] || ((a, b) => (b.updated || 0) - (a.updated || 0));
   return [...list].sort(cmp);
 }
+
+function pinTime(n) { return Math.max(n.updated || 0, n.pinned ? n.pinnedAt || 0 : 0); }
 
 const manualMode = () => (state.org.settings.sort === 'manual') && !state.search.active && !['trash', 'reminders'].includes(state.filter.kind);
 
@@ -3139,7 +3142,7 @@ function bindEditorUi() {
     c.pinned = !c.pinned;
     haptic();
     paintEditorChrome();
-    state.repo.setMeta(c.id, { pinned: c.pinned });
+    if (c.pinned) pinNotes([c.id], true, true); else state.repo.setMeta(c.id, { pinned: false });
     snackbar(c.pinned ? 'Nota fijada' : 'Nota sin fijar');
   });
 
@@ -4552,8 +4555,23 @@ function openColorSheet(ids) {
 }
 
 /* ---------- Acciones (una nota o varias) ---------- */
-function pinNotes(ids, value) {
-  ids.forEach((id) => state.repo.setMeta(id, { pinned: value }));
+// v0.8.2: al fijar (o volver a fijar) una nota, queda en el lugar de la última fijada (primera de «Fijadas»), no en
+// el lugar que tenía antes. Orden manual: `order` como el de una nota creada ahora (las nuevas sin orden usan -created).
+// Por fecha de modificación: `pinnedAt` (ver sortNotes). Por creación o por título manda el criterio elegido.
+// En una selección con notas ya fijadas, esas no se mueven.
+function pinNotes(ids, value, quiet = false) {
+  if (value) {
+    const now = Date.now();
+    const key = (id) => { const n = noteById(id); return n ? (n.order ?? -(n.created || 0)) : 0; };
+    const sorted = ids.filter((id) => !noteById(id)?.pinned).sort((a, b) => key(a) - key(b));
+    sorted.forEach((id, k) => {
+      const patch = { pinned: true, pinnedAt: now, order: -now - (sorted.length - k) };
+      const n = noteById(id);
+      if (n) Object.assign(n, patch);
+      state.repo.setMeta(id, patch);
+    });
+  } else ids.forEach((id) => state.repo.setMeta(id, { pinned: false }));
+  if (quiet) return;
   snackbar(value ? (ids.length > 1 ? 'Notas fijadas' : 'Nota fijada') : (ids.length > 1 ? 'Notas sin fijar' : 'Nota sin fijar'));
 }
 
