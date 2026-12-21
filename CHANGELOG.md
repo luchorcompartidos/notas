@@ -5,6 +5,7 @@
 
 ## Versiones
 
+- v0.8.3 (2026-12-21) — Copiar varias celdas elegidas con el mouse, o «Copiar fila / columna», deja texto con tabulaciones en el portapapeles: al pegarlo en Planillas, Excel o Sheets queda en celdas contiguas (antes, todo en una columna).
 - v0.8.2 (2026-12-18) — Al volver a fijar una nota, aparece en el lugar de la última fijada (primera de Fijadas) en vez de volver a su lugar anterior.
 - v0.8.1 (2026-12-16) — «Fijar las notas nuevas» en Ajustes → Otros ajustes: las notas que crea el usuario ya quedan fijadas (se desfijan desde la nota).
 - v0.8.0 (2026-12-12) — Actualización según la plataforma (web): recarga sola al abrir si llegó una copia vieja, aviso para la web instalada, service worker con la página y los archivos sin hash primero de la red.

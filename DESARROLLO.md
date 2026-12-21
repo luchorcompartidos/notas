@@ -14,18 +14,19 @@
 | URL publicada | https://luchorcompartidos.github.io/notas/ |
 | Tipo | Web + Android (Capacitor, un solo código) |
 | Estado | En uso |
-| Última versión (Release) | v0.8.2 — 2026-12-18 |
+| Última versión (Release) | v0.8.3 — 2026-12-21 |
 | Se conecta con | Firebase, proyecto **notas-pro-2026** (plan gratuito Spark; Firestore en modo producción). Planillas, LISTAS (repo listas) y Coordinador (repo coordinador) usan el mismo proyecto: `firestore.rules` trae sus bloques al final (el de Coordinador, el último) |
 | Dispositivos viejos (Android 5/6) | **Sí** (un solo APK universal, mínimo Android 5.0; anda en el celular, la tablet Android 6.0.1 y la Bangho Android 5.0). Qué sumó cada versión: `DESARROLLO-TECNICO.md`, sección D («Dispositivos viejos: qué sumó cada versión») |
 | Guías del repo home que aplican | `ESTANDAR-VERSIONES.md`; de `GUIA-TECNICA.md`: «Entorno de Claude para probar», «Firebase: reglas pegadas a mano», «Web instalable (PWA)», «Fechas "hoy" en JavaScript», «PDF descargado directo» (solo si la tarea toca ese tema); `APK-DISPOSITIVOS-VIEJOS.md` (cambios de compilación, compatibilidad o pruebas en las tablets) |
 
 ## 2. Etapa actual
-**Pruebas del usuario (v0.4.0–v0.8.2)**
-- Objetivo: que el usuario pruebe lo hecho y corregir lo que salga. Lo último: volver a fijar una nota la pone en el lugar de la última fijada (v0.8.2).
+**Pruebas del usuario (v0.4.0–v0.8.3)**
+- Objetivo: que el usuario pruebe lo hecho y corregir lo que salga. Lo último: copiar celdas de una tabla (arrastrando el mouse, o «Copiar fila / columna») deja texto con tabulaciones para pegarlo en Planillas, Excel o Sheets (v0.8.3; en Planillas, la v0.3.4 además arma las tablas que vienen con formato).
 - En curso: nada a medio hacer en el código.
 
 ## 3. Pendientes (en orden: el primero es la próxima tarea)
 Los pasos detallados de cada prueba están en `DESARROLLO-TECNICO.md`, sección B1 (mismo número).
+000000. El usuario prueba copiar celdas de tablas y pegarlas en Planillas (v0.8.3, con Planillas v0.3.4) en la PC, el celular y las tablets (pasos en B1, paso 000000) — listo cuando: los registros copiados quedan en celdas contiguas en Planillas (y en Excel/Sheets), el texto elegido dentro de una celda se copia tal cual, y se corrige lo que salga.
 00000. El usuario prueba volver a fijar una nota (v0.8.2) en la PC, el celular y las tablets (pasos en B1, paso 00000) — listo cuando: la nota que se vuelve a fijar aparece primera en Fijadas (orden manual y por modificación) y se corrige lo que salga.
 0000. El usuario prueba «Fijar las notas nuevas» (v0.8.1) en la PC, el celular y las tablets (pasos en B1, paso 0000) — listo cuando: el usuario cuenta el resultado y se corrige lo que salga.
 000. El usuario prueba la actualización según la plataforma (v0.8.0) con la web, la web instalada y el APK abiertos (pasos en B1, paso 000) — listo cuando: al salir una Release nueva aparece el aviso; al abrir la web después, carga sola la última; el APK lleva a instalar la nueva.
@@ -62,6 +63,7 @@ Resumen; el detalle de cada una está en `DESARROLLO-TECNICO.md`, sección A (in
 - 2026-12-12 Reglas publicadas solas: `.github/workflows/publicar-reglas.yml` (plantilla del repo home) publica `firestore.rules` en notas-pro-2026 con cada push que lo cambie (o Run workflow). Es el único archivo de reglas del proyecto (ANote..., Planillas y LISTAS): no instalar este flujo en los repos planillas ni listas. Requiere el secreto `FIREBASE_REGLAS_SA` en este repo (ver «Firebase: reglas publicadas solas» de `GUIA-TECNICA.md`).
 - 2026-12-16 Notas nuevas fijadas (v0.8.1): ajuste por cuenta `newPinnedOn` (settings/prefs), interruptor en Ajustes → Otros ajustes, apagado por defecto. Se aplica a las notas que crea el usuario (botón +, dictar, accesos directos, foto, texto de foto, compartir desde otra app, desde plantilla); no a plantillas nuevas, copias, importaciones ni notas que comparte otra persona. Se desfija desde la nota (chinche). Si la nota se cierra vacía, se descarta igual.
 - 2026-12-18 Volver a fijar (v0.8.2): al fijar una nota (chinche de la nota o selección), queda en el lugar de la última fijada, o sea primera en Fijadas, no en el lugar que tenía. Orden manual: se le pone `order = -ahora` (como una nota recién creada; las nuevas sin orden usan `-created`). Por modificación: `pinnedAt` en la meta y la fijada se ordena por el más nuevo entre `updated` y `pinnedAt`. Por creación o por título manda el criterio. En una selección, las que ya estaban fijadas no se mueven. Al desfijarla, en orden manual queda primera en GENERAL.
+- 2026-12-21 Copiar celdas (v0.8.3): **sin selector nuevo**: la forma de elegir dice qué se copia (celdas elegidas = datos de tabla; texto dentro de una celda = texto). Lo elegido arrastrando el mouse sobre varias celdas (CellSelection) va al texto del portapapeles con tabulaciones, en el modo por defecto del ajuste «Copiar celdas de tablas» (bloque o lista), igual que el modo Seleccionar; el HTML con la tabla sigue yendo. «Copiar fila / columna» también deja el texto en el portapapeles del sistema (fila: tabulaciones; columna: un valor por renglón); «Insertar copiada» sigue usando la copia interna. Combinadas: el valor en la de arriba a la izquierda, las demás vacías (como Excel).
 - 2026-12-11 Documentación con la mecánica `CLAUDE.md` (DESARROLLO.md corto, historial en `CHANGELOG.md`, detalle en `DESARROLLO-TECNICO.md`) — para que cada chat cueste menos.
 
 ## 5. Datos técnicos de esta app

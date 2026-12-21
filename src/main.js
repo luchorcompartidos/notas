@@ -9,7 +9,7 @@ import {
   copyTablePart, insertCopied, duplicateTablePart, getTableClip, CELL_BG, sortTable, placeCursorAt,
   needsTrailingParagraph, writeAtEnd, needsLeadingParagraph, writeAtStart, insertDictation,
   selState, cellAtDom, startSelection, endSelection, updateSelection, dragSelection, selectionInfo, selApplyAttrs, selCommonAttrs,
-  selToggleMark, selClear, selCopy, selPaste, selDeleteLines, getCellClip,
+  selToggleMark, selClear, selCopy, selPaste, selDeleteLines, getCellClip, setCellCopyModeGetter,
   selMerge, selSplit, cellMergeInfo, mergeCursor, splitCursor,
   isAudioSrc, formatDuration, insertAudioAfter, fixAudioDuration, setModos, modosDe,
   plegar, pliegueDe, erroresDe, irAError, capturarFormato, aplicarFormato, palabraEn,
@@ -1353,7 +1353,7 @@ function openTableSheet({ scrollTo = null, keepScroll = false } = {}) {
     </div>
     <div class="tbl-group"><h3>Encabezado</h3><div class="chips-row">${act('headerRow', `${ctx.headerRow ? '✓ ' : ''}Fila de encabezado`, ctx.headerRow ? ' chip-on' : '')}${act('headerCol', `${ctx.headerCol ? '✓ ' : ''}Columna de encabezado`, ctx.headerCol ? ' chip-on' : '')}</div></div>
     <div class="tbl-group"><h3>Tabla</h3><div class="chips-row">${act('textBefore', 'Escribir arriba de la tabla')}${act('textAfter', 'Escribir debajo de la tabla')}${act('duplicate', 'Duplicar tabla')}${act('deleteTable', 'Eliminar tabla', ' danger')}</div></div>
-    <p class="sheet-text tbl-tip">Con teclado: Tab pasa a la celda siguiente y, en la última, agrega una fila. Podés pegar celdas copiadas de Excel o Google Sheets y se arma la tabla. Dentro de una celda podés usar casillas, listas y formato. En la PC, el ancho de una columna también se cambia arrastrando su borde. En el celular, mantené apretada una celda para ver su menú (en la PC, clic derecho; Shift + clic derecho abre el menú del navegador). Para elegir varias celdas sueltas, filas o columnas: «Seleccionar» (en la PC también Ctrl + clic); ahí, para un rango, apoyá el dedo un instante en una celda y arrastrá (con el mouse, apretá y arrastrá). Para combinar celdas, seleccioná un rectángulo y elegí «Combinar celdas» en el menú de la selección (en la PC, Ctrl + M); una combinada se separa desde ese menú, el de la celda o este panel.</p>
+    <p class="sheet-text tbl-tip">Con teclado: Tab pasa a la celda siguiente y, en la última, agrega una fila. Podés pegar celdas copiadas de Excel o Google Sheets y se arma la tabla. Y al revés: las celdas que copiás de acá (elegidas con el mouse o «Seleccionar», o con «Copiar fila / columna») se pegan en Planillas, Excel o Google Sheets con cada valor en su celda. Dentro de una celda podés usar casillas, listas y formato. En la PC, el ancho de una columna también se cambia arrastrando su borde. En el celular, mantené apretada una celda para ver su menú (en la PC, clic derecho; Shift + clic derecho abre el menú del navegador). Para elegir varias celdas sueltas, filas o columnas: «Seleccionar» (en la PC también Ctrl + clic); ahí, para un rango, apoyá el dedo un instante en una celda y arrastrá (con el mouse, apretá y arrastrá). Para combinar celdas, seleccioná un rectángulo y elegí «Combinar celdas» en el menú de la selección (en la PC, Ctrl + M); una combinada se separa desde ese menú, el de la celda o este panel.</p>
   `, (body) => {
     // Al volver a dibujar el panel se mantiene el desplazamiento (si no, salta arriba en cada toque).
     const reopen = () => {
@@ -1400,7 +1400,7 @@ function openTableSheet({ scrollTo = null, keepScroll = false } = {}) {
       }
       if (cmd === 'textBefore' || cmd === 'textAfter') { closeOverlays(); runTableCommand(editor, cmd); return; }
       if (cmd === 'copyRow' || cmd === 'copyCol') {
-        const c = copyTablePart(editor, cmd === 'copyRow' ? 'row' : 'col');
+        const c = copyPartToSystem(copyTablePart(editor, cmd === 'copyRow' ? 'row' : 'col'));
         if (c) snackbar(`${c.kind === 'row' ? 'Fila' : 'Columna'} ${c.index} copiada. Ubicate donde quieras y tocá "Insertar copiada".`);
         reopen();
         return;
@@ -1482,8 +1482,8 @@ function openCellMenu(x, y) {
     { label: `${icon('palette')} Color de fondo…`, onClick: run(() => openTableSheet({ scrollTo: 'cells' })) },
     ...mergeMenuItems(run),
     { divider: true },
-    { label: `Copiar fila ${ctx.row}`, onClick: run(() => { const c = copyTablePart(editor, 'row'); if (c) snackbar(`Fila ${c.index} copiada`); }) },
-    { label: `Copiar columna ${ctx.col}`, onClick: run(() => { const c = copyTablePart(editor, 'col'); if (c) snackbar(`Columna ${c.index} copiada`); }) },
+    { label: `Copiar fila ${ctx.row}`, onClick: run(() => { const c = copyPartToSystem(copyTablePart(editor, 'row')); if (c) snackbar(`Fila ${c.index} copiada`); }) },
+    { label: `Copiar columna ${ctx.col}`, onClick: run(() => { const c = copyPartToSystem(copyTablePart(editor, 'col')); if (c) snackbar(`Columna ${c.index} copiada`); }) },
   ];
   if (clip?.kind === 'row') {
     items.push({ label: '⤒ Insertar fila copiada arriba', onClick: run(() => { insertCopied(editor, 'before', { focus: false }); snackbar('Fila copiada insertada'); }) });
@@ -2515,6 +2515,9 @@ function startVoice({ newNote = false } = {}) {
 const selUi = { range: false };
 const COPY_MODE_LABEL = { block: 'como bloque', list: 'como lista' };
 const copyModeDefault = () => (state.org.settings.cellCopyMode === 'list' ? 'list' : 'block');
+setCellCopyModeGetter(copyModeDefault); // v0.8.3: también para lo elegido arrastrando el mouse sobre las celdas
+// v0.8.3: «Copiar fila/columna» también deja el texto en el portapapeles del sistema (para pegarlo en una planilla)
+const copyPartToSystem = (c) => { if (c?.text != null) clipboardWrite(c.text).catch(() => {}); return c; };
 const isSelecting = () => !!(editor && !editor.isDestroyed && selState(editor));
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const undoQuiet = () => editor?.chain().undo().run();

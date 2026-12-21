@@ -622,8 +622,11 @@ export function copyTablePart(editor, kind) {
     if ((kind === 'row' ? cr.top !== rect.top : cr.left !== rect.left)) { cells.push(null); continue; }
     cells.push(table.nodeAt(p).toJSON());
   }
+  // v0.8.3: también como texto para el portapapeles del sistema (fila: una al lado de la otra; columna: una por renglón)
+  const texts = cells.map((j) => (j ? cellText(table.type.schema.nodeFromJSON(j)) : ''));
   tableClip = {
     kind, cells,
+    text: Sel.toTSV(kind === 'row' ? [texts] : texts.map((t) => [t])),
     index: (kind === 'row' ? rect.top : rect.left) + 1,
     rowAttrs: kind === 'row' ? { ...table.child(rect.top).attrs } : null,
     width: kind === 'col' ? columnWidths(table, map)[rect.left] || null : null,
@@ -1070,6 +1073,35 @@ function cellText(node) {
   const parts = [];
   node.descendants((n) => { if (n.isTextblock) { parts.push(n.textContent); return false; } return true; });
   return parts.join('\n').replace(/\n+$/, '');
+}
+
+// v0.8.3: lo elegido arrastrando el mouse sobre varias celdas (CellSelection, fuera del modo Seleccionar) va al
+// portapapeles del sistema como texto separado por tabulaciones (como Excel), con el modo por defecto (bloque o lista).
+// Antes el editor ponía cada celda en su propio renglón, con un renglón vacío entre una y otra, y al pegarlo en una
+// planilla (Planillas, Excel, Sheets) quedaba todo en una columna. El HTML con la tabla sigue yendo igual.
+let copyModeGetter = () => 'block';
+export function setCellCopyModeGetter(fn) { if (typeof fn === 'function') copyModeGetter = fn; }
+export function cellSelectionText(state, mode = copyModeGetter()) {
+  const sel = state.selection;
+  if (!(sel instanceof CellSelection)) return null;
+  const table = sel.$anchorCell.node(-1);
+  const start = sel.$anchorCell.start(-1);
+  const map = TableMap.get(table);
+  const R = map.rectBetween(sel.$anchorCell.pos - start, sel.$headCell.pos - start);
+  const rows = [];
+  for (let r = R.top; r < R.bottom; r++) {
+    const row = [];
+    for (let c = R.left; c < R.right; c++) {
+      const p = map.map[r * map.width + c];
+      const cr = map.findCell(p);
+      // Una celda combinada lleva su contenido en la casilla de arriba a la izquierda; las otras van vacías (como Excel).
+      const first = cr.top === r && cr.left === c;
+      row.push(first ? cellText(table.nodeAt(p)) : '');
+    }
+    rows.push(row);
+  }
+  if (mode === 'list') return Sel.toTSV(rows.flat().map((t) => [t]));
+  return Sel.toTSV(rows);
 }
 
 // "Portapapeles" de celdas de ANote: conserva el formato (negrita, color, alineación) al pegar dentro de la app.
@@ -1807,6 +1839,8 @@ function adaptarPlugins(editor) {
       props.__modos = true;
       const orig = props.clipboardTextSerializer;
       props.clipboardTextSerializer = (slice, view) => {
+        const celdas = cellSelectionText(view?.state || editor.state); // v0.8.3: varias celdas → tabulaciones
+        if (celdas != null) return celdas;
         if (!enCodigo(editor.state)) return orig(slice, view);
         const { ranges } = editor.state.selection;
         const from = Math.min(...ranges.map((r) => r.$from.pos));
