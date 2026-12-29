@@ -397,5 +397,19 @@ service cloud.firestore {
       }
     }
     // ================= fin COORDINADOR =================
+
+    // ================= FONOTECA (repo luchorcompartidos/fonoteca) =================
+    // Mismo proyecto. Colecciones con prefijo fonoteca_app. Marca de versión: la app lee fonoteca_app_reglasVer/1.
+    match /fonoteca_app_reglasVer/{v} {
+      allow get: if request.auth != null && v == '1';
+    }
+
+    // ---- La biblioteca de cada usuario (canciones, listas y ajustes, en partes): solo la ve y la edita su dueño ----
+    match /fonoteca_app/{uid}/partes/{parte} {
+      allow read, delete: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && parte.matches('^(c[0-7]|l|aj)$');
+    }
+    // ================= fin FONOTECA =================
   }
 }
