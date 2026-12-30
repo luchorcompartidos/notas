@@ -6,13 +6,13 @@ set -e
 T=/tmp/carpetas-prueba; rm -rf $T; mkdir -p $T/site; export NODE_PATH=/opt/npm-tools/node_modules
 node pruebas/carpetas/logica.mjs
 /opt/npm-tools/node_modules/.bin/esbuild pruebas/carpetas/harness.js --bundle --format=iife --outfile=$T/site/app.js --log-level=warning
-cp src/styles.css $T/site/
+cp src/styles.css src/corcho-*.webp $T/site/
 echo '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="styles.css"><body><nav id="drawer" class="drawer open"><div id="drawer-body"></div></nav><script src="app.js"></script></body>' > $T/site/index.html
 python3 - $T/site/fijadas.html <<'PY'
 import sys, re
 html = open('index.html').read()
 a = html.index('<main class="scroll" id="list-scroll">'); main = html[a:html.index('</main>', a) + 7]
-card = lambda t, x, c='': f'<article class="card"{c}><h3 class="card-title">{t}</h3><p class="card-text">{x}</p></article>'
+card = lambda t, x, c='': f'<article class="card ripple"{c}><h3 class="card-title">{t}</h3><p class="card-text">{x}</p></article>'
 pinned = '<div class="grid-col">' + card('Compras', 'Yerba, pan, leche') + card('Turno médico', 'Jueves 10 hs', ' data-color="mint"') + '</div><div class="grid-col">' + card('Ideas', 'Tema nuevo para la banda<br>Letra del estribillo') + '</div>'
 others = '<div class="grid-col">' + card('Varios', 'Texto suelto') + '</div><div class="grid-col">' + card('Lista', 'Una cosa', ' data-color="sand"') + '</div>'
 main = main.replace('<div id="pinned-wrap" hidden>', '<div id="pinned-wrap">').replace('<div class="grid" id="grid-pinned"></div>', f'<div class="grid" id="grid-pinned">{pinned}</div>')

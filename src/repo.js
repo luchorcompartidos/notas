@@ -26,8 +26,9 @@ import { store, newId, kv } from './store.js';
 const emptySummary = () => ({ title: '', preview: '', checks: { done: 0, total: 0 }, thumb: null });
 // voiceReminder: 'always' (A, por defecto: proponer el recordatorio siempre que el dictado mencione una fecha) o
 // 'keyword' (B: solo si empieza con «recordame…»); voiceDefaultHour: hora si se dice el día sin la hora (v0.6.1).
-const DEFAULT_SETTINGS = { trashDays: 30, autoTitleOn: false, autoTitleMode: 'phrase', autoTitlePrefix: '', voiceReminder: 'always', voiceDefaultHour: '09:00', pinnedBoard: 'corcho', newTitleOn: false, newTitleText: '', newPinnedOn: false };
+const DEFAULT_SETTINGS = { trashDays: 30, autoTitleOn: false, autoTitleMode: 'phrase', autoTitlePrefix: '', voiceReminder: 'always', voiceDefaultHour: '09:00', pinnedBoard: 'corcho', pinnedGrain: 'fino', newTitleOn: false, newTitleText: '', newPinnedOn: false };
 // pinnedBoard (v0.7.9): tablero del área de Fijadas: 'corcho' | 'corcho-claro' | 'corcho-placas' | 'limpia'.
+// pinnedGrain (v0.8.5): grano del corcho (vale para los tres corchos): 'fino' | 'medio' | 'grueso'.
 const META_DEFAULTS = {
   color: 'default', pinned: false, archived: false, trashed: false, trashedAt: null, folders: [], labels: [],
   hidden: false, unlisted: false, // Ocultar: personal de cada usuario

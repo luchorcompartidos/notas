@@ -117,8 +117,11 @@ document.addEventListener('pointerdown', (e) => {
   const w = document.createElement('span');
   w.className = 'ripple-wave';
   w.style.cssText = `width:${size}px;height:${size}px;left:${e.clientX - r.left - size / 2}px;top:${e.clientY - r.top - size / 2}px`;
-  el.appendChild(w);
-  setTimeout(() => w.remove(), 550);
+  // v0.8.5: las notas no recortan lo que sale (la chinche, el tilde de selección); la onda se recorta en su propia caja
+  let quitar = w;
+  if (el.matches('.card')) { quitar = document.createElement('span'); quitar.className = 'ripple-box'; quitar.appendChild(w); }
+  el.appendChild(quitar);
+  setTimeout(() => quitar.remove(), 550);
 });
 
 /* ---------- Snackbar ---------- */
@@ -574,7 +577,7 @@ function renderList() {
 
   if (!searching && f.kind === 'notes') $('#list-title').innerHTML = BRAND; else $('#list-title').textContent = filterTitle();
   fillGrid($('#grid-pinned'), pinned);
-  $('#grid-pinned').dataset.tablero = boardStyle(); // v0.7.9: corcho clásico, claro, en placas o limpia (Ajustes)
+  paintBoard(); // v0.7.9 y v0.8.5: tablero y grano del corcho (Ajustes)
   fillGrid($('#grid-others'), others);
   $('#pinned-wrap').hidden = pinned.length === 0;
   $('#others-label').hidden = pinned.length === 0 || others.length === 0;
@@ -5010,16 +5013,32 @@ function renderSelectActions() {
 $('#btn-select-close').addEventListener('click', clearSelection);
 
 /* ---------- v0.7.9: tablero de Fijadas y corrector ortográfico (se eligen en Ajustes) ---------- */
-// El tablero es por cuenta (settings/prefs.pinnedBoard); el corrector, por dispositivo (localStorage, CORRECTOR_KEY).
+// El tablero (settings/prefs.pinnedBoard) y el grano del corcho (pinnedGrain) son por cuenta; el corrector, por
+// dispositivo (localStorage, CORRECTOR_KEY).
 const BOARDS = [
   ['corcho', 'Corcho clásico', 'Marco de madera oscura y chinches rojas. Es la opción por defecto.'],
-  ['corcho-claro', 'Corcho claro', 'Grano fino, marco de pino y chinches de colores.'],
+  ['corcho-claro', 'Corcho claro', 'Tono claro, marco de pino y chinches de colores.'],
   ['corcho-placas', 'Corcho en placas', 'Placas con juntas, marco de aluminio y chinches verdes.'],
   ['limpia', 'Limpia', 'Sin corcho ni chinches: solo un borde violeta, sobre el fondo de la app.'],
 ];
 function boardStyle() {
   const k = state.org?.settings?.pinnedBoard;
   return BOARDS.some(([x]) => x === k) ? k : 'corcho';
+}
+// v0.8.5: grano del corcho; se combina con los tres corchos (con «Limpia» no hay corcho y no se ofrece)
+const GRAINS = [
+  ['fino', 'Grano fino', 'Como el de una pizarra de oficina. Es la opción por defecto.'],
+  ['medio', 'Grano medio', 'Se distingue cada trozo de corcho.'],
+  ['grueso', 'Grano grueso', 'Más rústico, con trozos grandes.'],
+];
+function grainStyle() {
+  const k = state.org?.settings?.pinnedGrain;
+  return GRAINS.some(([x]) => x === k) ? k : 'fino';
+}
+function paintBoard() {
+  const g = $('#grid-pinned');
+  g.dataset.tablero = boardStyle();
+  g.dataset.grano = grainStyle();
 }
 // El corrector lo pone el navegador (PC) o el teclado (Android): ANote solo lo prende o lo apaga y explica dónde
 // se eligen los idiomas.
@@ -5062,7 +5081,12 @@ function showSettings() {
       : '<p class="sheet-text set-audio">Si instalaste ANote... como app desde el navegador, mantené apretado su ícono: aparece «Dictar nota».</p>'}
     <h3 class="sheet-sub">Área de Fijadas</h3>
     <p class="sheet-text">Cómo se ve el tablero donde quedan las notas fijadas (vale en todos tus dispositivos).</p>
-    <div class="picker-list">${BOARDS.map(([k, title, desc]) => `<button class="picker-item ripple set-opt" data-board="${k}"><span class="radio${boardStyle() === k ? ' on' : ''}"></span><span><strong>${title}</strong><br><small>${desc}</small></span><span class="tablero-muestra" data-tablero="${k}" aria-hidden="true"></span></button>`).join('')}</div>
+    <div class="picker-list">${BOARDS.map(([k, title, desc]) => `<button class="picker-item ripple set-opt" data-board="${k}"><span class="radio${boardStyle() === k ? ' on' : ''}"></span><span><strong>${title}</strong><br><small>${desc}</small></span><span class="tablero-muestra" data-tablero="${k}" data-grano="${grainStyle()}" aria-hidden="true"></span></button>`).join('')}</div>
+    <div id="set-grain"${boardStyle() === 'limpia' ? ' hidden' : ''}>
+      <h3 class="sheet-sub">Grano del corcho</h3>
+      <p class="sheet-text">El tamaño de los trocitos. Se combina con cualquiera de los tres corchos.</p>
+      <div class="picker-list">${GRAINS.map(([k, title, desc]) => `<button class="picker-item ripple set-opt" data-grain="${k}"><span class="radio${grainStyle() === k ? ' on' : ''}"></span><span><strong>${title}</strong><br><small>${desc}</small></span><span class="tablero-muestra solo-grano" data-tablero="${boardStyle()}" data-grano="${k}" aria-hidden="true"></span></button>`).join('')}</div>
+    </div>
     <h3 class="sheet-sub">Corrector ortográfico</h3>
     <p class="sheet-text">Subraya en rojo las palabras que no existen en ninguno de los idiomas activados en el corrector del equipo (por ejemplo, español e inglés: una palabra se marca solo si no existe en ninguno de los dos). ${spellHelp()}</p>
     <div class="picker-list">
@@ -5107,12 +5131,25 @@ function showSettings() {
       else if (r === 'unsupported') snackbar('El lanzador de este equipo no deja agregar accesos directos: usá el widget «Nota rápida»');
       else snackbar('No se pudo agregar el acceso directo');
     });
+    // Tablero y grano: se ven enseguida en Fijadas y en las muestras (cada tablero con el grano elegido, y al revés)
+    const showBoard = () => {
+      const b = boardStyle(); const g = grainStyle();
+      paintBoard();
+      body.querySelectorAll('[data-board]').forEach((x) => { x.querySelector('.radio').classList.toggle('on', x.dataset.board === b); x.querySelector('.tablero-muestra').dataset.grano = g; });
+      body.querySelectorAll('[data-grain]').forEach((x) => { x.querySelector('.radio').classList.toggle('on', x.dataset.grain === g); x.querySelector('.tablero-muestra').dataset.tablero = b; });
+      body.querySelector('#set-grain').hidden = b === 'limpia';
+    };
     body.querySelectorAll('[data-board]').forEach((b) => b.addEventListener('click', () => {
       const k = b.dataset.board;
       save({ pinnedBoard: k });
-      body.querySelectorAll('[data-board] .radio').forEach((x) => x.classList.toggle('on', x.closest('[data-board]') === b));
-      $('#grid-pinned').dataset.tablero = k;
+      showBoard();
       snackbar(`Área de Fijadas: ${BOARDS.find(([x]) => x === k)[1]}`);
+    }));
+    body.querySelectorAll('[data-grain]').forEach((b) => b.addEventListener('click', () => {
+      const k = b.dataset.grain;
+      save({ pinnedGrain: k });
+      showBoard();
+      snackbar(`Corcho de ${GRAINS.find(([x]) => x === k)[1].toLowerCase()}`);
     }));
     body.querySelectorAll('[data-spell]').forEach((b) => b.addEventListener('click', () => {
       const on = b.dataset.spell === 'on';

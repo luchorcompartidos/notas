@@ -1040,25 +1040,26 @@ body:has(#view-editor.active) .snackbar { bottom: calc(var(--toolbar-h) + 12px +
 .nota-audio.nota-audio-loading audio { opacity: .5; }
 .nota-audio.nota-audio-missing audio { display: none; }
 
-/* ===== v0.7.8–v0.7.9: Fijadas sobre un tablero (el título «Fijadas» queda afuera, arriba) ===== */
-/* Solo CSS (gradientes radiales con dos posiciones por color: Chromium 71); se pinta una vez, sin animaciones.
-   v0.7.9: cuatro tableros a elegir en Ajustes (settings/prefs.pinnedBoard → data-tablero de #grid-pinned):
-   «corcho» (clásico, por defecto), «corcho-claro», «corcho-placas» y «limpia» (solo un borde violeta).
-   Los mismos estilos pintan la muestra de cada uno en Ajustes (.tablero-muestra). */
+/* ===== v0.7.8–v0.8.5: Fijadas sobre un tablero (el título «Fijadas» queda afuera, arriba) ===== */
+/* v0.8.5: el corcho es una imagen que se repite sin costura (src/corcho-*.webp, dibujadas por herramientas/corcho.py)
+   en lugar de puntitos con gradientes. Dos ajustes por cuenta, en Ajustes → Área de Fijadas:
+   - tablero (settings/prefs.pinnedBoard → data-tablero de #grid-pinned): «corcho» (clásico, por defecto), «corcho-claro»,
+     «corcho-placas» y «limpia» (solo un borde violeta). Cambia el tono (--velo: un color translúcido encima) y el marco;
+   - grano (settings/prefs.pinnedGrain → data-grano): «fino» (por defecto), «medio» y «grueso». Cambia solo la imagen.
+   El navegador lee solo la imagen en uso; mientras tanto se ve background-color (el color medio del corcho).
+   Sin filter, mezclas ni animaciones (tablets). Los mismos estilos pintan las muestras de Ajustes (.tablero-muestra). */
 #grid-pinned, .tablero-muestra {
-  --cork: #c69c6d; --cork-d: rgba(92, 58, 24, .38); --cork-l: rgba(255, 236, 200, .32); --frame: #8d5f33;
+  --corcho: url('./corcho-fino.webp'); --velo: transparent; --hondo: rgba(45, 24, 6, .5);
+  --marco: #a8743f #8a5a2e #774a22 #996733; /* arriba, derecha, abajo, izquierda: la luz viene de arriba a la izquierda */
   --pin: radial-gradient(circle at 35% 30%, #ff9e94, #d32f2f 55%, #8e0000);
-  border: 5px solid var(--frame); border-radius: 12px;
-  background-color: var(--cork);
-  background-image:
-    radial-gradient(circle, var(--cork-d) 0 1px, transparent 1.6px),
-    radial-gradient(circle, var(--cork-l) 0 .9px, transparent 1.5px),
-    radial-gradient(circle, var(--cork-d) 0 1.4px, transparent 2.1px),
-    radial-gradient(ellipse at 30% 15%, rgba(255, 255, 255, .14), transparent 65%);
-  background-size: 6px 7px, 9px 8px, 23px 19px, 100% 100%;
-  background-position: 0 0, 4px 3px, 11px 7px, 0 0;
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .22), inset 0 3px 8px rgba(0, 0, 0, .32), 0 1px 3px rgba(0, 0, 0, .25);
+  border: 5px solid; border-color: var(--marco); border-radius: 12px;
+  background-color: #cda170;
+  background-image: linear-gradient(var(--velo), var(--velo)), radial-gradient(ellipse at 25% 0%, rgba(255, 244, 220, .2), transparent 62%), var(--corcho);
+  background-size: 100% 100%, 100% 100%, 384px 384px;
+  box-shadow: inset 0 0 0 1px var(--hondo), inset 2px 3px 7px var(--hondo), inset -1px -1px 4px rgba(45, 24, 6, .26), 0 1px 3px rgba(0, 0, 0, .3);
 }
+#grid-pinned[data-grano="medio"], .tablero-muestra[data-grano="medio"] { --corcho: url('./corcho-medio.webp'); }
+#grid-pinned[data-grano="grueso"], .tablero-muestra[data-grano="grueso"] { --corcho: url('./corcho-grueso.webp'); }
 #grid-pinned { margin: 0 8px 12px; padding: 14px 10px 6px; }
 #grid-pinned.list { margin: 0 auto 12px; width: calc(100% - 16px); max-width: 736px; }
 /* v0.7.9: en la computadora, más corcho a los costados (las tarjetas casi no cambian de ancho);
@@ -1068,43 +1069,33 @@ body:has(#view-editor.active) .snackbar { bottom: calc(var(--toolbar-h) + 12px +
   #grid-pinned.list { max-width: 780px; }
 }
 @media (min-width: 1150px) { #grid-pinned:not(.list) { margin: 0 -14px 14px; } }
-[data-scheme="dark"] #grid-pinned, [data-scheme="dark"] .tablero-muestra { --cork: #7a5a38; --cork-d: rgba(30, 18, 6, .45); --cork-l: rgba(255, 225, 180, .16); --frame: #4b331c; }
+[data-scheme="dark"] #grid-pinned, [data-scheme="dark"] .tablero-muestra { --velo: rgba(20, 11, 3, .56); --marco: #60411f #4a2f16 #3b250f #523619; }
 
-/* Corcho claro: grano fino, marco de pino con filete y chinches de colores */
+/* Corcho claro: marco de pino y chinches de colores */
 #grid-pinned[data-tablero="corcho-claro"], .tablero-muestra[data-tablero="corcho-claro"] {
-  --cork: #dcc196; --cork-d: rgba(120, 82, 38, .34); --cork-l: rgba(255, 248, 230, .45); --frame: #d4a86a;
+  --velo: rgba(255, 240, 212, .42); --hondo: rgba(84, 52, 16, .44); --marco: #e6c48f #cb9f62 #b78a4e #d8ae72;
   --pin: radial-gradient(circle at 35% 30%, #90caf9, #1e88e5 55%, #0d47a1);
-  background-image:
-    radial-gradient(circle, var(--cork-d) 0 .8px, transparent 1.3px),
-    radial-gradient(circle, var(--cork-l) 0 .8px, transparent 1.3px),
-    radial-gradient(circle, var(--cork-d) 0 1.1px, transparent 1.7px),
-    radial-gradient(ellipse at 70% 20%, rgba(255, 255, 255, .2), transparent 60%);
-  background-size: 4px 5px, 5px 4px, 13px 11px, 100% 100%;
-  background-position: 0 0, 2px 2px, 6px 4px, 0 0;
-  box-shadow: inset 0 0 0 1px rgba(110, 70, 20, .45), inset 0 2px 6px rgba(0, 0, 0, .22), 0 1px 3px rgba(0, 0, 0, .22);
 }
 #grid-pinned[data-tablero="corcho-claro"] .card:nth-child(3n+2) { --pin: radial-gradient(circle at 35% 30%, #fff59d, #fbc02d 55%, #a17400); }
 #grid-pinned[data-tablero="corcho-claro"] .card:nth-child(3n) { --pin: radial-gradient(circle at 35% 30%, #a5d6a7, #43a047 55%, #1b5e20); }
 [data-scheme="dark"] #grid-pinned[data-tablero="corcho-claro"], [data-scheme="dark"] .tablero-muestra[data-tablero="corcho-claro"] {
-  --cork: #8a6c45; --cork-d: rgba(35, 22, 8, .42); --cork-l: rgba(255, 235, 200, .18); --frame: #9a7445;
+  --velo: rgba(38, 25, 10, .38); --marco: #a88353 #86653c #745430 #957246;
 }
 
-/* Corcho en placas: placas cuadradas con juntas, marco de aluminio y chinches verdes */
+/* Corcho en placas: placas cuadradas (una sí y una no, apenas más oscura) con juntas, marco de aluminio y chinches verdes */
 #grid-pinned[data-tablero="corcho-placas"], .tablero-muestra[data-tablero="corcho-placas"] {
-  --cork: #b8875a; --cork-d: rgba(80, 48, 18, .4); --cork-l: rgba(255, 230, 190, .28); --frame: #a9afb5; --seam: rgba(70, 40, 12, .45);
+  --velo: rgba(112, 62, 22, .16); --hondo: rgba(38, 24, 12, .52); --marco: #d3d7db #a4aab0 #8b9197 #bcc1c6;
+  --placa: 128px; --junta: rgba(48, 26, 8, .55); --filo: rgba(255, 236, 200, .28);
   --pin: radial-gradient(circle at 35% 30%, #b9f6ca, #2e7d32 55%, #0b3d0f);
   background-image:
-    linear-gradient(90deg, var(--seam) 1px, transparent 1px),
-    linear-gradient(var(--seam) 1px, transparent 1px),
-    radial-gradient(circle, var(--cork-d) 0 1px, transparent 1.6px),
-    radial-gradient(circle, var(--cork-l) 0 .9px, transparent 1.5px),
-    radial-gradient(circle, var(--cork-d) 0 1.6px, transparent 2.4px);
-  background-size: 96px 96px, 96px 96px, 7px 6px, 8px 9px, 29px 23px;
-  background-position: -1px -1px, -1px -1px, 0 0, 3px 4px, 9px 13px;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .55), inset 0 3px 7px rgba(0, 0, 0, .3), 0 1px 3px rgba(0, 0, 0, .25);
+    linear-gradient(90deg, var(--junta) 1px, var(--filo) 1px, transparent 2px),
+    linear-gradient(var(--junta) 1px, var(--filo) 1px, transparent 2px),
+    conic-gradient(rgba(70, 36, 10, .13) 25%, transparent 0 50%, rgba(70, 36, 10, .13) 0 75%, transparent 0),
+    linear-gradient(var(--velo), var(--velo)), var(--corcho);
+  background-size: var(--placa) var(--placa), var(--placa) var(--placa), calc(var(--placa) * 2) calc(var(--placa) * 2), 100% 100%, 384px 384px;
 }
 [data-scheme="dark"] #grid-pinned[data-tablero="corcho-placas"], [data-scheme="dark"] .tablero-muestra[data-tablero="corcho-placas"] {
-  --cork: #6e5032; --cork-d: rgba(25, 14, 4, .48); --cork-l: rgba(255, 220, 170, .14); --frame: #5f656b; --seam: rgba(10, 5, 0, .55);
+  --velo: rgba(24, 12, 3, .55); --marco: #777d83 #5c6268 #4c5157 #6a7076; --junta: rgba(10, 5, 0, .6); --filo: rgba(255, 225, 180, .1);
 }
 
 /* Limpia: sin corcho ni chinches; solo un borde violeta (mismo grosor) sobre el fondo de la app */
@@ -1116,19 +1107,28 @@ body:has(#view-editor.active) .snackbar { bottom: calc(var(--toolbar-h) + 12px +
 #grid-pinned[data-tablero="limpia"] .card:not([data-color]) { border-color: var(--outline-variant); }
 #grid-pinned[data-tablero="limpia"] .card:not(.selected):not(.drop-before):not(.drop-after) { box-shadow: none; }
 
+/* v0.8.5: la chinche y el tilde de selección (.card-check) salen un poco de la nota, y .ripple (overflow: hidden) los
+   dejaba cortados. La nota no recorta; la onda al tocarla se recorta en .ripple-box */
+.card.ripple { overflow: visible; }
+.ripple-box { position: absolute; top: 0; right: 0; bottom: 0; left: 0; overflow: hidden; border-radius: inherit; z-index: -1; pointer-events: none; }
+
 /* Las notas, «clavadas» con una chinche */
 #grid-pinned .card:not([data-color]) { border-color: rgba(0, 0, 0, .14); }
-#grid-pinned .card:not(.selected):not(.drop-before):not(.drop-after) { box-shadow: 0 2px 4px rgba(0, 0, 0, .28), 0 1px 1px rgba(0, 0, 0, .18); }
+#grid-pinned .card:not(.selected):not(.drop-before):not(.drop-after) { box-shadow: 0 1px 1px rgba(45, 24, 6, .35), 1px 3px 6px rgba(45, 24, 6, .4); }
 #grid-pinned .card::after {
   content: ''; position: absolute; top: -5px; left: 50%; width: 11px; height: 11px; margin-left: -5.5px; border-radius: 50%;
   background: var(--pin); box-shadow: 0 2px 2px rgba(0, 0, 0, .35);
   pointer-events: none;
 }
 
-/* Muestra de cada tablero en Ajustes: una notita con su chinche */
+/* Muestra de cada tablero en Ajustes: una notita con su chinche. La del grano (v0.8.5) es solo corcho, a tamaño real */
 .tablero-muestra {
   position: relative; flex: 0 0 auto; margin-left: auto; width: 64px; height: 42px; border-width: 3px; border-radius: 8px;
+  box-shadow: inset 0 0 0 1px var(--hondo), inset 1px 1px 3px var(--hondo), 0 1px 2px rgba(0, 0, 0, .25);
 }
+.tablero-muestra[data-tablero="corcho-placas"] { --placa: 29px; }
+.tablero-muestra.solo-grano { width: 96px; height: 50px; margin-top: 3px; margin-bottom: 5px; }
+.tablero-muestra.solo-grano::before, .tablero-muestra.solo-grano::after { display: none; }
 .tablero-muestra::before {
   content: ''; position: absolute; left: 50%; top: 9px; width: 26px; height: 18px; margin-left: -13px; border-radius: 3px;
   background: var(--surface); border: 1px solid rgba(0, 0, 0, .14); box-shadow: 0 1px 2px rgba(0, 0, 0, .3);
