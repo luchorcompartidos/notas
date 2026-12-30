@@ -12,8 +12,8 @@ import TableRow from '@tiptap/extension-table-row';
 import TableHeader from '@tiptap/extension-table-header';
 import TableCell from '@tiptap/extension-table-cell';
 import { TableMap, CellSelection, addRow, addColumn, removeRow, removeColumn } from '@tiptap/pm/tables';
-import { ySyncPluginKey } from 'y-prosemirror';
-import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
+import { ySyncPluginKey, yUndoPluginKey } from 'y-prosemirror';
+import { Plugin, PluginKey, Selection, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { findWrapping } from '@tiptap/pm/transform';
 import { Slice, Fragment } from '@tiptap/pm/model';
@@ -340,35 +340,247 @@ const Tabla = Table.extend({
   },
 });
 
-// Pegar texto separado por tabulaciones (copiado de Excel, Sheets o un .txt) arma una tabla.
-// Si lo copiado trae HTML con <table>, lo resuelve el editor solo.
-const PegarTablaTSV = Extension.create({
-  name: 'pegarTablaTSV',
+/* ---------- Pegar texto con tabulaciones: texto o tabla, y «Convertir en tabla» (v0.8.4) ---------- */
+// Lo pegado con tabulaciones entra como texto, tal cual (las tabulaciones no alcanzan para saber si era una tabla), y
+// una barra deja pasarlo a tabla, a tabla sin las columnas vacías o de vuelta a texto. Si se sabe que era una tabla
+// (trae HTML con <table>, o son celdas copiadas en ANote), entra como tabla, con la misma barra.
+// Estado del plugin: null, o { base (estado de antes de pegar), arma: { texto, tabla, sinVacias }, modo }. Cada opción de
+// «arma» parte de `base`, así cambiar de una a otra no pierde nada. Se cierra con el primer cambio que no sea de la barra.
+const pegadoKey = new PluginKey('pegadoTabulado');
+const HAY_COLUMNAS = /\S[^\n]*\t[^\n]*\S/; // una tabulación entre dos valores (no solo sangría)
+let celdasCopiadas = null; // último texto con celdas que ANote dejó en el portapapeles (el del APK va sin HTML)
+
+// Renglones del texto. Lo copiado de un editor puede traer un renglón vacío entre cada dos: esos no van.
+function renglonesDeTexto(text) {
+  const l = normText(text).split('\n');
+  return l.length > 2 && l.length % 2 && l.every((x, i) => i % 2 === 0 || x === '') ? l.filter((_, i) => i % 2 === 0) : l;
+}
+const nodosDe = (schema, t) => (t ? [schema.text(t)] : []);
+
+// Celdas de un bloque de texto, con su formato: una fila por renglón (salto de línea) y una celda por tabulación.
+function celdasDeBloque(block) {
+  const rows = [[[]]];
+  block.forEach((n) => {
+    if (n.type.name === 'hardBreak') { rows.push([[]]); return; }
+    const row = rows[rows.length - 1];
+    if (!n.isText) { row[row.length - 1].push(n); return; }
+    n.text.split('\t').forEach((t, i) => {
+      if (i) row.push([]);
+      if (t) row[row.length - 1].push(block.type.schema.text(t, n.marks));
+    });
+  });
+  return rows.map((row) => row.map(recortar));
+}
+// Sin los espacios de las puntas.
+function recortar(nodes) {
+  const out = nodes.slice();
+  while (out.length && out[0].isText) {
+    const t = out[0].text.replace(/^\s+/, '');
+    if (t) { out[0] = out[0].type.schema.text(t, out[0].marks); break; }
+    out.shift();
+  }
+  while (out.length && out[out.length - 1].isText) {
+    const n = out[out.length - 1]; const t = n.text.replace(/\s+$/, '');
+    if (t) { out[out.length - 1] = n.type.schema.text(t, n.marks); break; }
+    out.pop();
+  }
+  return out;
+}
+function filasDeBloques(content) {
+  const rows = [];
+  content.descendants((n) => { if (!n.isTextblock) return true; rows.push(...celdasDeBloque(n)); return false; });
+  return rows;
+}
+// Los renglones vacíos no son filas; todas las filas quedan con la misma cantidad de celdas.
+function emparejar(rows) {
+  const out = rows.filter((r) => r.length > 1 || r[0]?.length);
+  const w = Math.max(0, ...out.map((r) => r.length));
+  return out.map((r) => [...r, ...Array.from({ length: w - r.length }, () => [])]);
+}
+function quitarVacias(rows) {
+  const usa = (rows[0] || []).map((_, c) => rows.some((r) => r[c].length));
+  return usa.every(Boolean) || !usa.some(Boolean) ? null : rows.map((r) => r.filter((_, c) => usa[c]));
+}
+function tablaDeFilas(schema, rows) {
+  const { table, tableRow, tableCell, paragraph } = schema.nodes;
+  return table.create(null, rows.map((r) => tableRow.create(null, r.map((c) => tableCell.create(null, paragraph.create(null, c))))));
+}
+// La tabla que trae el HTML pegado, si es lo único que trae (Excel, Sheets, celdas de ANote): entera, filas o celdas.
+function tablaDelSlice(schema, slice) {
+  const kids = []; slice.content.forEach((n) => kids.push(n));
+  const son = (...t) => kids.length > 0 && kids.every((n) => t.includes(n.type.name));
+  if (kids.length === 1 && son('table')) return kids[0];
+  if (son('tableRow')) return schema.nodes.table.create(null, kids);
+  if (son('tableCell', 'tableHeader')) return schema.nodes.table.create(null, schema.nodes.tableRow.create(null, kids));
+  return null;
+}
+// La misma tabla sin las columnas vacías (null si no hay ninguna, o si tiene celdas combinadas).
+function tablaSinVacias(table) {
+  const usa = []; let simple = true;
+  table.forEach((row) => row.forEach((cell, _o, c) => {
+    if (cell.attrs.colspan > 1 || cell.attrs.rowspan > 1) simple = false;
+    let lleno = !!cell.textContent.trim();
+    cell.descendants((n) => { if (n.isLeaf && !n.isText && n.type.name !== 'hardBreak') lleno = true; });
+    usa[c] = usa[c] || lleno;
+  }));
+  if (!simple || usa.every(Boolean) || !usa.some(Boolean)) return null;
+  const rows = [];
+  table.forEach((row) => { const cells = []; row.forEach((cell, _o, c) => { if (usa[c]) cells.push(cell); }); rows.push(row.copy(Fragment.from(cells))); });
+  return table.copy(Fragment.from(rows));
+}
+
+const ponerSlice = (slice) => (tr) => {
+  const solo = slice.openStart === 0 && slice.openEnd === 0 && slice.content.childCount === 1 ? slice.content.firstChild : null;
+  return solo ? tr.replaceSelectionWith(solo) : tr.replaceSelection(slice);
+};
+const ponerRenglones = (lines) => (tr) => {
+  const { schema } = tr.doc.type;
+  const marks = tr.selection.$from.marks();
+  const ps = lines.map((l) => schema.nodes.paragraph.create(null, l ? schema.text(l, marks) : null));
+  return tr.replaceSelection(new Slice(Fragment.from(ps), 1, 1));
+};
+const ponerNodo = (node) => (tr) => tr.replaceSelectionWith(node);
+
+// Deshacer: `nuevo` abre un paso propio (no se junta con lo escrito justo antes); si no, el cambio se suma al paso
+// anterior, así un solo Deshacer saca lo pegado aunque se haya cambiado de opción en la barra.
+function conDeshacer(state, nuevo, fn) {
+  const um = yUndoPluginKey.getState(state)?.undoManager;
+  if (!um) { fn(); return; }
+  if (nuevo) { um.stopCapturing(); fn(); return; }
+  const antes = um.captureTimeout;
+  um.captureTimeout = Infinity;
+  try { fn(); } finally { um.captureTimeout = antes; }
+}
+function empezarPegado(view, arma, modo) {
+  const base = view.state;
+  conDeshacer(base, true, () => view.dispatch(arma[modo](base.tr).setMeta(pegadoKey, { base, arma, modo }).setMeta('paste', true).scrollIntoView()));
+}
+
+// Lo que muestra la barra: { modo, vacias } (vacias = hay columnas vacías para sacar), o null si no va.
+export function pegadoDe(state) {
+  const p = pegadoKey.getState(state);
+  return p ? { modo: p.modo, vacias: !!p.arma.sinVacias } : null;
+}
+export function cerrarPegado(editor) {
+  if (pegadoKey.getState(editor.state)) editor.view.dispatch(editor.state.tr.setMeta(pegadoKey, null));
+}
+// Cambia lo pegado a 'texto', 'tabla' o 'sinVacias': arma cómo quedaría la nota y reemplaza solo los bloques distintos.
+export function cambiarPegado(editor, modo) {
+  const { state, view } = editor;
+  const p = pegadoKey.getState(state);
+  if (!p || p.modo === modo || !p.arma[modo]) return false;
+  const quiero = p.arma[modo](p.base.tr);
+  const a = state.doc; const b = quiero.doc;
+  let i = 0; let from = 0;
+  while (i < a.childCount && i < b.childCount && a.child(i).eq(b.child(i))) { from += a.child(i).nodeSize; i++; }
+  let ea = a.childCount; let eb = b.childCount; let to = a.content.size;
+  while (ea > i && eb > i && a.child(ea - 1).eq(b.child(eb - 1))) { ea--; eb--; to -= a.child(ea).nodeSize; }
+  const nodes = [];
+  for (let k = i; k < eb; k++) nodes.push(b.child(k));
+  const tr = state.tr.replaceWith(from, to, nodes);
+  try { tr.setSelection(Selection.fromJSON(tr.doc, quiero.selection.toJSON())); } catch { /* queda la que calculó el editor */ }
+  conDeshacer(state, false, () => view.dispatch(tr.setMeta(pegadoKey, { ...p, modo }).scrollIntoView()));
+  return true;
+}
+
+const PegarTabulado = Extension.create({
+  name: 'pegarTabulado',
   addProseMirrorPlugins() {
     return [new Plugin({
-      key: new PluginKey('pegarTablaTSV'),
+      key: pegadoKey,
+      state: {
+        init: () => null,
+        apply: (tr, v) => {
+          const meta = tr.getMeta(pegadoKey);
+          if (meta !== undefined) return meta;
+          if (!v || !tr.docChanged) return v;
+          // Lo que agregan otros plugins a raíz de lo pegado (renglón final, ids de casillas) no la cierra.
+          return tr.getMeta('appendedTransaction')?.getMeta(pegadoKey) ? v : null;
+        },
+      },
       props: {
-        handlePaste: (view, event) => {
+        handlePaste: (view, event, slice) => {
           const dt = event.clipboardData;
-          if (!dt) return false;
-          const html = dt.getData('text/html');
-          if (html && /<table/i.test(html)) return false;
-          const text = dt.getData('text/plain');
+          const text = dt?.getData('text/plain');
           if (!text || !text.includes('\t')) return false;
-          if (tableContext(view.state)) return false;
-          const rows = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n').map((l) => l.split('\t'));
-          const cols = Math.max(...rows.map((r) => r.length));
-          if (cols < 2) return false;
-          const s = view.state.schema;
-          const cell = (t) => s.nodes.tableCell.create(null, s.nodes.paragraph.create(null, t ? s.text(t) : null));
-          const table = s.nodes.table.create(null, rows.map((r) => s.nodes.tableRow.create(null, Array.from({ length: cols }, (_, j) => cell((r[j] || '').trim())))));
-          view.dispatch(view.state.tr.replaceSelectionWith(table).scrollIntoView());
+          const { state } = view;
+          if (tableContext(state) || enCodigo(state)) return false;
+          const { schema } = state;
+          // Ctrl + Shift + V: siempre texto, sin barra.
+          if (view.input?.shiftKey && view.input.lastKeyCode !== 45) {
+            conDeshacer(state, true, () => view.dispatch(ponerRenglones(renglonesDeTexto(text))(state.tr).setMeta('paste', true).scrollIntoView()));
+            return true;
+          }
+          const conTabla = /<table/i.test(dt.getData('text/html') || '');
+          const tabla = conTabla ? tablaDelSlice(schema, slice) : null;
+          if (conTabla && !tabla) return false; // una tabla con otras cosas alrededor (una página web): lo resuelve el editor
+          const propias = celdasCopiadas != null && normText(text) === celdasCopiadas;
+          if (tabla || propias) {
+            const vals = Sel.parseTSV(text);
+            const rows = vals.map((r) => r.map((v) => nodosDe(schema, v.trim().replace(/\s*\n\s*/g, ' '))));
+            const sin = tabla ? tablaSinVacias(tabla) : quitarVacias(rows);
+            empezarPegado(view, {
+              texto: ponerRenglones(vals.map((r) => r.map((v) => v.replace(/\s*\n\s*/g, ' ')).join('\t'))),
+              tabla: tabla ? ponerSlice(slice) : ponerNodo(tablaDeFilas(schema, rows)),
+              sinVacias: sin && ponerNodo(tabla ? sin : tablaDeFilas(schema, sin)),
+            }, 'tabla');
+            return true;
+          }
+          // El HTML trae el formato (negrita, links), pero al leerlo se pueden perder las tabulaciones: se usa si están todas.
+          const lines = renglonesDeTexto(text);
+          const tabs = (t) => t.split('\t').length;
+          const conFormato = !!dt.getData('text/html') && !!slice?.content.size && tabs(slice.content.textBetween(0, slice.content.size, '\n', '')) === tabs(text);
+          const texto = conFormato ? ponerSlice(slice) : ponerRenglones(lines);
+          if (!HAY_COLUMNAS.test(text)) { // solo sangría: no hay columnas para ofrecer
+            conDeshacer(state, true, () => view.dispatch(texto(state.tr).setMeta('paste', true).scrollIntoView()));
+            return true;
+          }
+          const rows = emparejar(conFormato ? filasDeBloques(slice.content) : lines.map((l) => l.split('\t').map((v) => nodosDe(schema, v.trim()))));
+          const sin = quitarVacias(rows);
+          empezarPegado(view, { texto, tabla: ponerNodo(tablaDeFilas(schema, rows)), sinVacias: sin && ponerNodo(tablaDeFilas(schema, sin)) }, 'texto');
           return true;
         },
       },
     })];
   },
 });
+
+// «Convertir en tabla»: los renglones elegidos o, sin nada elegido, el del cursor y los de al lado que también tengan
+// columnas. Solo renglones sueltos (no los de listas, casillas o tablas). Devuelve { from, to, rows, sin } o null.
+export function renglonesParaTabla(state) {
+  const { doc, selection: sel } = state;
+  if (enCodigo(state) || sel instanceof CellSelection || sel.node || tableContext(state)) return null;
+  const texto = (n) => n.textBetween(0, n.content.size, '\n', (l) => (l.type.name === 'hardBreak' ? '\n' : '\ufffc'));
+  const sirve = (n) => n.isTextblock && HAY_COLUMNAS.test(texto(n));
+  let a = sel.$from.index(0); let b = sel.$to.index(0);
+  if (a >= doc.childCount) return null;
+  b = Math.min(b, doc.childCount - 1);
+  if (sel.empty) {
+    if (!sirve(doc.child(a))) return null;
+    while (a > 0 && sirve(doc.child(a - 1))) a--;
+    while (b < doc.childCount - 1 && sirve(doc.child(b + 1))) b++;
+  } else if (b > a && sel.$to.parentOffset === 0) b--; // termina justo al principio de un renglón: ese no cuenta
+  const blocks = []; let from = 0; let to = 0;
+  doc.forEach((n, off, i) => {
+    if (i === a) from = off;
+    if (i >= a && i <= b) { blocks.push(n); to = off + n.nodeSize; }
+  });
+  if (!blocks.every((n) => n.isTextblock) || !blocks.some(sirve)) return null;
+  const rows = emparejar(blocks.flatMap(celdasDeBloque));
+  return { from, to, rows, sin: quitarVacias(rows) };
+}
+// Los convierte y deja la misma barra que al pegar, para cambiar de opción o volver al texto.
+export function convertirEnTabla(editor, sinVacias = false) {
+  const r = renglonesParaTabla(editor.state);
+  if (!r) return false;
+  const poner = (rows) => (tr) => {
+    tr.replaceWith(r.from, r.to, tablaDeFilas(tr.doc.type.schema, rows));
+    return tr.setSelection(Selection.near(tr.doc.resolve(r.from + 1)));
+  };
+  empezarPegado(editor.view, { texto: (tr) => tr, tabla: poner(r.rows), sinVacias: r.sin && poner(r.sin) }, sinVacias && r.sin ? 'sinVacias' : 'tabla');
+  editor.view.focus();
+  return true;
+}
 
 // Tabla en la que está el cursor: nodo, posición, mapa y celda actual (o null si no hay tabla).
 export function tableContext(state) {
@@ -631,6 +843,7 @@ export function copyTablePart(editor, kind) {
     rowAttrs: kind === 'row' ? { ...table.child(rect.top).attrs } : null,
     width: kind === 'col' ? columnWidths(table, map)[rect.left] || null : null,
   };
+  celdasCopiadas = normText(tableClip.text);
   return tableClip;
 }
 
@@ -1127,6 +1340,7 @@ export function selCopy(editor, mode = 'block') {
   // Un valor con varios renglones va entre comillas (como Excel), para que siga siendo un solo valor.
   const text = Sel.toTSV(texts);
   const count = selCellPositions(s).length;
+  celdasCopiadas = normText(text);
   cellClip = { text: normText(text), grid, mode, count, h: layout.length, w: layout[0]?.length || 0 };
   return { text, mode, count, h: cellClip.h, w: cellClip.w };
 }
@@ -1572,7 +1786,7 @@ export function createEditor(element, { ydoc, onUpdate, onState, onCreate, remin
     extensions: [
       ...contentExtensions({ resolveImage, reminderIds }),
       Placeholder.configure({ placeholder: 'Escribí tu nota…' }),
-      PegarTablaTSV,
+      PegarTabulado,
       RenglonFinal,
       Tabulacion,
       SeleccionCeldas,

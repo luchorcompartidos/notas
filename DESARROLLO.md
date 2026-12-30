@@ -14,18 +14,19 @@
 | URL publicada | https://luchorcompartidos.github.io/notas/ |
 | Tipo | Web + Android (Capacitor, un solo código) |
 | Estado | En uso |
-| Última versión (Release) | v0.8.3 — 2026-12-21 |
+| Última versión (Release) | v0.8.4 — 2026-12-29 |
 | Se conecta con | Firebase, proyecto **notas-pro-2026** (plan gratuito Spark; Firestore en modo producción). Planillas, LISTAS (repo listas) y Coordinador (repo coordinador) usan el mismo proyecto: `firestore.rules` trae sus bloques al final (el de Coordinador, el último) |
 | Dispositivos viejos (Android 5/6) | **Sí** (un solo APK universal, mínimo Android 5.0; anda en el celular, la tablet Android 6.0.1 y la Bangho Android 5.0). Qué sumó cada versión: `DESARROLLO-TECNICO.md`, sección D («Dispositivos viejos: qué sumó cada versión») |
 | Guías del repo home que aplican | `ESTANDAR-VERSIONES.md`; de `GUIA-TECNICA.md`: «Entorno de Claude para probar», «Firebase: reglas pegadas a mano», «Web instalable (PWA)», «Fechas "hoy" en JavaScript», «PDF descargado directo» (solo si la tarea toca ese tema); `APK-DISPOSITIVOS-VIEJOS.md` (cambios de compilación, compatibilidad o pruebas en las tablets) |
 
 ## 2. Etapa actual
-**Pruebas del usuario (v0.4.0–v0.8.3)**
-- Objetivo: que el usuario pruebe lo hecho y corregir lo que salga. Lo último: copiar celdas de una tabla (arrastrando el mouse, o «Copiar fila / columna») deja texto con tabulaciones para pegarlo en Planillas, Excel o Sheets (v0.8.3; en Planillas, la v0.3.4 además arma las tablas que vienen con formato).
+**Pruebas del usuario (v0.4.0–v0.8.4)**
+- Objetivo: que el usuario pruebe lo hecho y corregir lo que salga. Lo último: el texto con tabulaciones se pega como texto y una barra deja pasarlo a tabla; «Convertir en tabla» para lo ya escrito (v0.8.4).
 - En curso: nada a medio hacer en el código.
 
 ## 3. Pendientes (en orden: el primero es la próxima tarea)
 Los pasos detallados de cada prueba están en `DESARROLLO-TECNICO.md`, sección B1 (mismo número).
+0000000. El usuario prueba pegar texto con tabulaciones y «Convertir en tabla» (v0.8.4) en la PC, el celular y las tablets (pasos en B1, paso 0000000) — listo cuando: en cada equipo se puede dejar lo pegado como texto o pasarlo a tabla (con y sin columnas vacías), se sabe si la barra aparece al pegar desde el portapapeles del teclado, y se corrige lo que salga.
 000000. El usuario prueba copiar celdas de tablas y pegarlas en Planillas (v0.8.3, con Planillas v0.3.4) en la PC, el celular y las tablets (pasos en B1, paso 000000) — listo cuando: los registros copiados quedan en celdas contiguas en Planillas (y en Excel/Sheets), el texto elegido dentro de una celda se copia tal cual, y se corrige lo que salga.
 00000. El usuario prueba volver a fijar una nota (v0.8.2) en la PC, el celular y las tablets (pasos en B1, paso 00000) — listo cuando: la nota que se vuelve a fijar aparece primera en Fijadas (orden manual y por modificación) y se corrige lo que salga.
 0000. El usuario prueba «Fijar las notas nuevas» (v0.8.1) en la PC, el celular y las tablets (pasos en B1, paso 0000) — listo cuando: el usuario cuenta el resultado y se corrige lo que salga.
@@ -64,6 +65,7 @@ Resumen; el detalle de cada una está en `DESARROLLO-TECNICO.md`, sección A (in
 - 2026-12-16 Notas nuevas fijadas (v0.8.1): ajuste por cuenta `newPinnedOn` (settings/prefs), interruptor en Ajustes → Otros ajustes, apagado por defecto. Se aplica a las notas que crea el usuario (botón +, dictar, accesos directos, foto, texto de foto, compartir desde otra app, desde plantilla); no a plantillas nuevas, copias, importaciones ni notas que comparte otra persona. Se desfija desde la nota (chinche). Si la nota se cierra vacía, se descarta igual.
 - 2026-12-18 Volver a fijar (v0.8.2): al fijar una nota (chinche de la nota o selección), queda en el lugar de la última fijada, o sea primera en Fijadas, no en el lugar que tenía. Orden manual: se le pone `order = -ahora` (como una nota recién creada; las nuevas sin orden usan `-created`). Por modificación: `pinnedAt` en la meta y la fijada se ordena por el más nuevo entre `updated` y `pinnedAt`. Por creación o por título manda el criterio. En una selección, las que ya estaban fijadas no se mueven. Al desfijarla, en orden manual queda primera en GENERAL.
 - 2026-12-21 Copiar celdas (v0.8.3): **sin selector nuevo**: la forma de elegir dice qué se copia (celdas elegidas = datos de tabla; texto dentro de una celda = texto). Lo elegido arrastrando el mouse sobre varias celdas (CellSelection) va al texto del portapapeles con tabulaciones, en el modo por defecto del ajuste «Copiar celdas de tablas» (bloque o lista), igual que el modo Seleccionar; el HTML con la tabla sigue yendo. «Copiar fila / columna» también deja el texto en el portapapeles del sistema (fila: tabulaciones; columna: un valor por renglón); «Insertar copiada» sigue usando la copia interna. Combinadas: el valor en la de arriba a la izquierda, las demás vacías (como Excel).
+- 2026-12-29 Pegar con tabulaciones (v0.8.4; el usuario eligió «A+», con prioridad al celular): **texto por defecto**, uno o varios renglones, porque las tabulaciones no alcanzan para saber si era una tabla; tabla solo si se sabe (HTML con `<table>` o celdas copiadas en ANote). La elección va **después** de pegar, en la barra «Texto / Tabla / Tabla sin vacías / ✕» (sin tiempo límite; se cierra al escribir). Descartados: preparar la barra al copiar, el menú contextual y un botón «Pegar como…». Respaldo sin evento de pegado (teclados con portapapeles propio): «Convertir en tabla», en el botón Tabla. Ctrl + Shift + V = siempre texto. Dentro de una tabla y en el modo código, como antes.
 - 2026-12-11 Documentación con la mecánica `CLAUDE.md` (DESARROLLO.md corto, historial en `CHANGELOG.md`, detalle en `DESARROLLO-TECNICO.md`) — para que cada chat cueste menos.
 
 ## 5. Datos técnicos de esta app

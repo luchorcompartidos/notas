@@ -144,6 +144,14 @@
         <button class="tbl-btn danger ripple" data-tbl="deleteRow" title="Eliminar fila">− Fila</button>
         <button class="tbl-btn danger ripple" data-tbl="deleteCol" title="Eliminar columna">− Col</button>
       </nav>
+      <!-- Lo recién pegado con tabulaciones (v0.8.4): como texto o como tabla -->
+      <nav class="toolbar table-bar paste-bar" id="paste-bar" aria-label="Pegado como" hidden>
+        <span class="paste-label">Pegado como:</span>
+        <button class="tbl-btn ripple" data-pegado="texto" title="Tal cual fue copiado, con sus tabulaciones">Texto</button>
+        <button class="tbl-btn ripple" data-pegado="tabla" title="Una celda por cada tabulación">Tabla</button>
+        <button class="tbl-btn ripple" data-pegado="sinVacias" title="Tabla sin las columnas vacías en todas las filas">Tabla sin vacías</button>
+        <button class="tool ripple" data-pegado="cerrar" aria-label="Cerrar" title="Dejarlo así" data-icon="close"></button>
+      </nav>
       <!-- Selección de celdas: arriba, qué se selecciona; abajo (en lugar de la barra de formato), qué se hace -->
       <nav class="toolbar table-bar sel-bar" id="sel-bar" aria-label="Selección de celdas" hidden>
         <button class="tbl-chip ripple" data-sel="menu" aria-label="Acciones de la selección" data-icon="selectAll"><span id="sel-count">1 celda</span></button>

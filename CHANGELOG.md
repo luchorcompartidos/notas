@@ -5,6 +5,7 @@
 
 ## Versiones
 
+- v0.8.4 (2026-12-29) — Pegar texto con tabulaciones lo deja como texto, tal cual, y una barra permite pasarlo a tabla (con o sin columnas vacías) o volver a texto; «Convertir en tabla» en el botón Tabla para renglones ya escritos; Ctrl + Shift + V pega siempre como texto.
 - v0.8.3 (2026-12-21) — Copiar varias celdas elegidas con el mouse, o «Copiar fila / columna», deja texto con tabulaciones en el portapapeles: al pegarlo en Planillas, Excel o Sheets queda en celdas contiguas (antes, todo en una columna).
 - v0.8.2 (2026-12-18) — Al volver a fijar una nota, aparece en el lugar de la última fijada (primera de Fijadas) en vez de volver a su lugar anterior.
 - v0.8.1 (2026-12-16) — «Fijar las notas nuevas» en Ajustes → Otros ajustes: las notas que crea el usuario ya quedan fijadas (se desfijan desde la nota).

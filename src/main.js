@@ -14,6 +14,7 @@ import {
   isAudioSrc, formatDuration, insertAudioAfter, fixAudioDuration, setModos, modosDe,
   plegar, pliegueDe, erroresDe, irAError, capturarFormato, aplicarFormato, palabraEn,
   CORRECTOR_KEY, correctorActivo, refrescarCorrector,
+  pegadoDe, cambiarPegado, cerrarPegado, renglonesParaTabla, convertirEnTabla,
 } from './editor.js';
 import { LENGUAJES, nombreLenguaje, esLenguaje, esWhatsApp } from './codigo.js';
 import { aWhatsApp } from './whatsapp.js';
@@ -821,7 +822,7 @@ function paintEditorChrome() {
   $('#banner-text').textContent = trashed ? 'Esta nota está en la papelera.' : 'Solo lectura: te compartieron esta nota para ver.';
   $('#btn-restore').hidden = !trashed;
   $('#toolbar').hidden = readOnly;
-  if (readOnly) { $('#table-bar').hidden = true; $('#view-editor').classList.remove('in-table'); hideSelBars(); }
+  if (readOnly) { $('#table-bar').hidden = true; $('#paste-bar').hidden = true; $('#view-editor').classList.remove('in-table'); hideSelBars(); }
   $('#btn-share').hidden = trashed;
   $('#btn-share').classList.toggle('active', isShared(noteById(c.id)));
   $('#btn-pin').hidden = trashed;
@@ -872,6 +873,7 @@ async function openNote(id, { push = true, isNew = false, meta = {} } = {}) {
   };
   state.current = c;
   $('#table-bar').hidden = true;
+  $('#paste-bar').hidden = true;
   $('#view-editor').classList.remove('in-table');
   hideSelBars();
   $('#note-title').value = n?.title || c.presetTitle || '';
@@ -1194,7 +1196,8 @@ const tableUi = { cols: 3, rows: 3, header: true, scope: 'cell' };
 // Barra de tabla (arriba de la barra de formato): se ve solo con el cursor dentro de una tabla.
 function updateTableBar(ed) {
   const bar = $('#table-bar');
-  if (updateSelBars(ed)) { bar.hidden = true; $('#view-editor').classList.add('in-table'); return; }
+  const selecting = updateSelBars(ed);
+  if (updatePasteBar(ed, selecting) || selecting) { bar.hidden = true; $('#view-editor').classList.add('in-table'); return; }
   const ctx = ed.isEditable && !$('#toolbar').hidden ? tableContext(ed.state) : null;
   bar.hidden = !ctx;
   $('#view-editor').classList.toggle('in-table', !!ctx);
@@ -1212,6 +1215,31 @@ function updateTableBar(ed) {
   setIcon('[data-tbl="alignV"]', `valign${ctx.valign}`, `Alineación vertical: ${V_LABEL[ctx.valign]} (tocá para cambiar)`);
   const cb = bar.querySelector('[data-tbl="color"]');
   if (cb) { if (ctx.bg) cb.dataset.bg = ctx.bg; else delete cb.dataset.bg; }
+}
+
+// Barra «Pegado como» (v0.8.4): después de pegar texto con tabulaciones (o de «Convertir en tabla»), en el lugar de la
+// barra de tabla. Queda hasta que se sigue escribiendo o se toca la ✕. Devuelve true si se ve.
+function updatePasteBar(ed, selecting) {
+  const p = !selecting && ed.isEditable && !$('#toolbar').hidden ? pegadoDe(ed.state) : null;
+  const bar = $('#paste-bar');
+  bar.hidden = !p;
+  if (!p) return false;
+  bar.querySelectorAll('.tbl-btn').forEach((b) => {
+    const on = b.dataset.pegado === p.modo;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+    if (b.dataset.pegado === 'sinVacias') b.hidden = !p.vacias;
+  });
+  return true;
+}
+function bindPasteBar() {
+  document.querySelectorAll('#paste-bar [data-pegado]').forEach((b) => {
+    b.addEventListener('pointerdown', (e) => e.preventDefault()); // el foco queda en el texto: el teclado no se cierra
+    b.addEventListener('click', () => {
+      if (!editor) return;
+      if (b.dataset.pegado === 'cerrar') cerrarPegado(editor); else if (cambiarPegado(editor, b.dataset.pegado)) haptic();
+    });
+  });
 }
 
 function bindTableBar() {
@@ -1253,7 +1281,12 @@ function openInsertTableSheet() {
   const MAXC = 20; const MAXR = 200; const G = 8;
   const cells = [];
   for (let r = 1; r <= G; r++) for (let c = 1; c <= G; c++) cells.push(`<button class="tbl-pick-cell" data-c="${c}" data-r="${r}" aria-label="${c} columnas × ${r} filas"></button>`);
+  // v0.8.4: con renglones que tienen tabulaciones (elegidos, o donde está el cursor), primero se ofrece convertirlos.
+  const conv = renglonesParaTabla(editor.state);
   openSheet(`
+    ${conv ? `<h2 class="sheet-title">Convertir en tabla</h2>
+    <div class="tbl-convert"><p>${conv.rows.length === 1 ? 'El renglón con tabulaciones pasa' : `Los ${conv.rows.length} renglones con tabulaciones pasan`} a ser una tabla.</p>
+      <div><button class="filled-btn ripple" id="tbl-conv">Convertir en tabla</button>${conv.sin ? '<button class="text-btn ripple" id="tbl-conv-sin">Sin columnas vacías</button>' : ''}</div></div>` : ''}
     <h2 class="sheet-title">Insertar tabla</h2>
     <p class="sheet-text">Tocá el tamaño en la grilla o escribí la cantidad (podés subirla o bajarla con − y +).</p>
     <div class="tbl-picker" id="tbl-picker" style="--g:${G}">${cells.join('')}</div>
@@ -1290,6 +1323,10 @@ function openInsertTableSheet() {
       inp.addEventListener('input', () => { if (inp.value !== '') { tableUi[k] = clamp(inp.value, max); paint(); } });
       inp.addEventListener('change', () => { tableUi[k] = clamp(inp.value, max); sync(); });
     });
+    [['#tbl-conv', false], ['#tbl-conv-sin', true]].forEach(([id, sin]) => body.querySelector(id)?.addEventListener('click', () => {
+      closeOverlays();
+      if (editor) convertirEnTabla(editor, sin);
+    }));
     body.querySelector('#tbl-cancel').addEventListener('click', closeOverlays);
     body.querySelector('#tbl-insert').addEventListener('click', () => {
       tableUi.cols = clamp(body.querySelector('#tbl-cols').value, MAXC);
@@ -3079,6 +3116,7 @@ async function insertImageFile(file, { pasted = false } = {}) {
 function bindEditorUi() {
   bindPincel();
   bindTableBar();
+  bindPasteBar();
   bindCellPress();
   bindImagePress();
   bindSelection();
