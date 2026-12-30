@@ -5,6 +5,7 @@
 
 ## Versiones
 
+- v0.8.6 (2026-12-30) — Tres corchos dibujados para Fijadas (Motitas, Trocitos y Tinta), con marco, sombras y chinches en el mismo estilo; en Ajustes, «Grano del corcho» pasa a ser «Textura del corcho», con los grupos Realista y Dibujado.
 - v0.8.5 (2026-12-30) — Corcho de Fijadas con textura real (una imagen que se repite sin costura, en lugar de puntitos) en los tres tableros, y «Ajustes → Grano del corcho» para elegir fino, medio o grueso; la chinche y el tilde de selección de las notas ya no se ven cortados.
 - v0.8.4 (2026-12-29) — Pegar texto con tabulaciones lo deja como texto, tal cual, y una barra permite pasarlo a tabla (con o sin columnas vacías) o volver a texto; «Convertir en tabla» en el botón Tabla para renglones ya escritos; Ctrl + Shift + V pega siempre como texto.
 - v0.8.3 (2026-12-21) — Copiar varias celdas elegidas con el mouse, o «Copiar fila / columna», deja texto con tabulaciones en el portapapeles: al pegarlo en Planillas, Excel o Sheets queda en celdas contiguas (antes, todo en una columna).

@@ -1040,26 +1040,30 @@ body:has(#view-editor.active) .snackbar { bottom: calc(var(--toolbar-h) + 12px +
 .nota-audio.nota-audio-loading audio { opacity: .5; }
 .nota-audio.nota-audio-missing audio { display: none; }
 
-/* ===== v0.7.8–v0.8.5: Fijadas sobre un tablero (el título «Fijadas» queda afuera, arriba) ===== */
-/* v0.8.5: el corcho es una imagen que se repite sin costura (src/corcho-*.webp, dibujadas por herramientas/corcho.py)
+/* ===== v0.7.8–v0.8.6: Fijadas sobre un tablero (el título «Fijadas» queda afuera, arriba) ===== */
+/* v0.8.5: el corcho es una imagen que se repite sin costura (src/corcho-*.webp, hechas con herramientas/corcho*.py)
    en lugar de puntitos con gradientes. Dos ajustes por cuenta, en Ajustes → Área de Fijadas:
    - tablero (settings/prefs.pinnedBoard → data-tablero de #grid-pinned): «corcho» (clásico, por defecto), «corcho-claro»,
      «corcho-placas» y «limpia» (solo un borde violeta). Cambia el tono (--velo: un color translúcido encima) y el marco;
-   - grano (settings/prefs.pinnedGrain → data-grano): «fino» (por defecto), «medio» y «grueso». Cambia solo la imagen.
+   - textura (settings/prefs.pinnedGrain → data-grano): realistas «fino» (por defecto), «medio» y «grueso», y dibujadas
+     (v0.8.6) «motitas», «trocitos» y «tinta». Cambia la imagen; las dibujadas llevan además data-dibujo: todo plano.
    El navegador lee solo la imagen en uso; mientras tanto se ve background-color (el color medio del corcho).
    Sin filter, mezclas ni animaciones (tablets). Los mismos estilos pintan las muestras de Ajustes (.tablero-muestra). */
 #grid-pinned, .tablero-muestra {
-  --corcho: url('./corcho-fino.webp'); --velo: transparent; --hondo: rgba(45, 24, 6, .5);
+  --corcho: url('./corcho-fino.webp'); --velo: transparent; --brillo: rgba(255, 244, 220, .2); --hondo: rgba(45, 24, 6, .5);
   --marco: #a8743f #8a5a2e #774a22 #996733; /* arriba, derecha, abajo, izquierda: la luz viene de arriba a la izquierda */
   --pin: radial-gradient(circle at 35% 30%, #ff9e94, #d32f2f 55%, #8e0000);
   border: 5px solid; border-color: var(--marco); border-radius: 12px;
   background-color: #cda170;
-  background-image: linear-gradient(var(--velo), var(--velo)), radial-gradient(ellipse at 25% 0%, rgba(255, 244, 220, .2), transparent 62%), var(--corcho);
+  background-image: linear-gradient(var(--velo), var(--velo)), radial-gradient(ellipse at 25% 0%, var(--brillo), transparent 62%), var(--corcho);
   background-size: 100% 100%, 100% 100%, 384px 384px;
   box-shadow: inset 0 0 0 1px var(--hondo), inset 2px 3px 7px var(--hondo), inset -1px -1px 4px rgba(45, 24, 6, .26), 0 1px 3px rgba(0, 0, 0, .3);
 }
 #grid-pinned[data-grano="medio"], .tablero-muestra[data-grano="medio"] { --corcho: url('./corcho-medio.webp'); }
 #grid-pinned[data-grano="grueso"], .tablero-muestra[data-grano="grueso"] { --corcho: url('./corcho-grueso.webp'); }
+#grid-pinned[data-grano="motitas"], .tablero-muestra[data-grano="motitas"] { --corcho: url('./corcho-motitas.webp'); }
+#grid-pinned[data-grano="trocitos"], .tablero-muestra[data-grano="trocitos"] { --corcho: url('./corcho-trocitos.webp'); }
+#grid-pinned[data-grano="tinta"], .tablero-muestra[data-grano="tinta"] { --corcho: url('./corcho-tinta.webp'); }
 #grid-pinned { margin: 0 8px 12px; padding: 14px 10px 6px; }
 #grid-pinned.list { margin: 0 auto 12px; width: calc(100% - 16px); max-width: 736px; }
 /* v0.7.9: en la computadora, más corcho a los costados (las tarjetas casi no cambian de ancho);
@@ -1098,6 +1102,35 @@ body:has(#view-editor.active) .snackbar { bottom: calc(var(--toolbar-h) + 12px +
   --velo: rgba(24, 12, 3, .55); --marco: #777d83 #5c6268 #4c5157 #6a7076; --junta: rgba(10, 5, 0, .6); --filo: rgba(255, 225, 180, .1);
 }
 
+/* v0.8.6: corchos dibujados, con cualquiera de los tres tableros. Todo plano, como una ilustración: marco con contorno
+   (--tinta), sombras de borde duro (--sombra) y chinches de dos tonos (--chinche). data-dibujo no se pone con «limpia» */
+#grid-pinned[data-dibujo], .tablero-muestra[data-dibujo] {
+  --tinta: #6b4120; --sombra: rgba(92, 54, 20, .3); --brillo: transparent; --marco: #b98149 #a5703b #986231 #ae7941; --chinche: #e5483f;
+  box-shadow: 0 0 0 1.5px var(--tinta), inset 0 0 0 1.5px var(--tinta), inset 0 6px 0 var(--sombra);
+}
+[data-scheme="dark"] #grid-pinned[data-dibujo], [data-scheme="dark"] .tablero-muestra[data-dibujo] {
+  --tinta: #26160a; --sombra: rgba(14, 7, 1, .42); --marco: #6b4a26 #5a3c1d #4f3418 #634421;
+}
+#grid-pinned[data-dibujo][data-tablero="corcho-claro"], .tablero-muestra[data-dibujo][data-tablero="corcho-claro"] {
+  --tinta: #8a5f28; --sombra: rgba(120, 78, 28, .24); --marco: #ebcb98 #dcb67c #d0a769 #e2bf88; --chinche: #3b97ea;
+}
+[data-scheme="dark"] #grid-pinned[data-dibujo][data-tablero="corcho-claro"], [data-scheme="dark"] .tablero-muestra[data-dibujo][data-tablero="corcho-claro"] {
+  --tinta: #3a2610; --sombra: rgba(20, 11, 3, .34); --marco: #a88353 #957246 #86653c #9c794b;
+}
+#grid-pinned[data-dibujo][data-tablero="corcho-claro"] .card:nth-child(3n+2) { --chinche: #f7c331; }
+#grid-pinned[data-dibujo][data-tablero="corcho-claro"] .card:nth-child(3n) { --chinche: #55b65a; }
+#grid-pinned[data-dibujo][data-tablero="corcho-placas"], .tablero-muestra[data-dibujo][data-tablero="corcho-placas"] {
+  --tinta: #565d64; --marco: #d3d7db #bfc5ca #b0b7bd #c9ced3; --junta: rgba(84, 48, 18, .62); --filo: transparent; --chinche: #43a24b;
+}
+[data-scheme="dark"] #grid-pinned[data-dibujo][data-tablero="corcho-placas"], [data-scheme="dark"] .tablero-muestra[data-dibujo][data-tablero="corcho-placas"] {
+  --tinta: #23272b; --marco: #777d83 #6a7076 #5c6268 #70767c;
+}
+#grid-pinned[data-dibujo] .card:not(.selected):not(.drop-before):not(.drop-after) { box-shadow: 0 0 0 1px var(--sombra), 0 3px 0 1px var(--sombra); }
+#grid-pinned[data-dibujo] .card::after, .tablero-muestra[data-dibujo]::after {
+  background: radial-gradient(circle at 36% 33%, rgba(255, 255, 255, .72) 0 17%, transparent 20%), var(--chinche);
+  box-shadow: 0 0 0 1.25px rgba(58, 28, 8, .78), 0 3px 0 .75px var(--sombra);
+}
+
 /* Limpia: sin corcho ni chinches; solo un borde violeta (mismo grosor) sobre el fondo de la app */
 #grid-pinned[data-tablero="limpia"], .tablero-muestra[data-tablero="limpia"] {
   border-color: var(--primary); background: none; box-shadow: none;
@@ -1121,14 +1154,15 @@ body:has(#view-editor.active) .snackbar { bottom: calc(var(--toolbar-h) + 12px +
   pointer-events: none;
 }
 
-/* Muestra de cada tablero en Ajustes: una notita con su chinche. La del grano (v0.8.5) es solo corcho, a tamaño real */
+/* Muestra de cada tablero en Ajustes: una notita con su chinche. La de la textura (v0.8.5) es solo corcho, a tamaño real */
 .tablero-muestra {
   position: relative; flex: 0 0 auto; margin-left: auto; width: 64px; height: 42px; border-width: 3px; border-radius: 8px;
   box-shadow: inset 0 0 0 1px var(--hondo), inset 1px 1px 3px var(--hondo), 0 1px 2px rgba(0, 0, 0, .25);
 }
 .tablero-muestra[data-tablero="corcho-placas"] { --placa: 29px; }
-.tablero-muestra.solo-grano { width: 96px; height: 50px; margin-top: 3px; margin-bottom: 5px; }
-.tablero-muestra.solo-grano::before, .tablero-muestra.solo-grano::after { display: none; }
+.tablero-muestra.solo-corcho[data-tablero="corcho-placas"] { --placa: 62px; } /* una sola junta: que se vea la textura */
+.tablero-muestra.solo-corcho { width: 96px; height: 50px; margin-top: 3px; margin-bottom: 5px; }
+.tablero-muestra.solo-corcho::before, .tablero-muestra.solo-corcho::after { display: none; }
 .tablero-muestra::before {
   content: ''; position: absolute; left: 50%; top: 9px; width: 26px; height: 18px; margin-left: -13px; border-radius: 3px;
   background: var(--surface); border: 1px solid rgba(0, 0, 0, .14); box-shadow: 0 1px 2px rgba(0, 0, 0, .3);
@@ -1138,6 +1172,11 @@ body:has(#view-editor.active) .snackbar { bottom: calc(var(--toolbar-h) + 12px +
   background: var(--pin); box-shadow: 0 1px 1px rgba(0, 0, 0, .35);
 }
 .tablero-muestra[data-tablero="limpia"]::before { border-color: var(--outline-variant); box-shadow: none; }
+.tablero-muestra[data-dibujo] { box-shadow: 0 0 0 1px var(--tinta), inset 0 0 0 1px var(--tinta), inset 0 3px 0 var(--sombra); }
+.tablero-muestra[data-dibujo]:not(.solo-corcho) { margin-top: 2px; } /* lugar para el contorno (la lista recorta) */
+.tablero-muestra[data-dibujo]::before { box-shadow: 0 2px 0 var(--sombra); }
+.tablero-muestra[data-dibujo]::after { box-shadow: 0 0 0 1px rgba(58, 28, 8, .78), 0 2px 0 var(--sombra); }
+.set-grupo { margin: 10px 0 2px; font-size: 12.5px; font-weight: 500; letter-spacing: .4px; text-transform: uppercase; color: var(--on-surface-variant); }
 
 /* ===== v0.7.8: carpetas del menú lateral, ordenar arrastrando (src/carpetas.js) ===== */
 .drawer-item[data-folder] { position: relative; }

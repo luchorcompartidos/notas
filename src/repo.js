@@ -28,7 +28,8 @@ const emptySummary = () => ({ title: '', preview: '', checks: { done: 0, total: 
 // 'keyword' (B: solo si empieza con «recordame…»); voiceDefaultHour: hora si se dice el día sin la hora (v0.6.1).
 const DEFAULT_SETTINGS = { trashDays: 30, autoTitleOn: false, autoTitleMode: 'phrase', autoTitlePrefix: '', voiceReminder: 'always', voiceDefaultHour: '09:00', pinnedBoard: 'corcho', pinnedGrain: 'fino', newTitleOn: false, newTitleText: '', newPinnedOn: false };
 // pinnedBoard (v0.7.9): tablero del área de Fijadas: 'corcho' | 'corcho-claro' | 'corcho-placas' | 'limpia'.
-// pinnedGrain (v0.8.5): grano del corcho (vale para los tres corchos): 'fino' | 'medio' | 'grueso'.
+// pinnedGrain (v0.8.5): textura del corcho (vale para los tres corchos): 'fino' | 'medio' | 'grueso' (realistas) y,
+// desde la v0.8.6, 'motitas' | 'trocitos' | 'tinta' (dibujadas). Una versión anterior que no conoce el valor usa 'fino'.
 const META_DEFAULTS = {
   color: 'default', pinned: false, archived: false, trashed: false, trashedAt: null, folders: [], labels: [],
   hidden: false, unlisted: false, // Ocultar: personal de cada usuario

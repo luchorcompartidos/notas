@@ -577,7 +577,7 @@ function renderList() {
 
   if (!searching && f.kind === 'notes') $('#list-title').innerHTML = BRAND; else $('#list-title').textContent = filterTitle();
   fillGrid($('#grid-pinned'), pinned);
-  paintBoard(); // v0.7.9 y v0.8.5: tablero y grano del corcho (Ajustes)
+  dressBoard($('#grid-pinned')); // v0.7.9 y v0.8.5: tablero y textura del corcho (Ajustes)
   fillGrid($('#grid-others'), others);
   $('#pinned-wrap').hidden = pinned.length === 0;
   $('#others-label').hidden = pinned.length === 0 || others.length === 0;
@@ -5013,7 +5013,7 @@ function renderSelectActions() {
 $('#btn-select-close').addEventListener('click', clearSelection);
 
 /* ---------- v0.7.9: tablero de Fijadas y corrector ortográfico (se eligen en Ajustes) ---------- */
-// El tablero (settings/prefs.pinnedBoard) y el grano del corcho (pinnedGrain) son por cuenta; el corrector, por
+// El tablero (settings/prefs.pinnedBoard) y la textura del corcho (pinnedGrain) son por cuenta; el corrector, por
 // dispositivo (localStorage, CORRECTOR_KEY).
 const BOARDS = [
   ['corcho', 'Corcho clásico', 'Marco de madera oscura y chinches rojas. Es la opción por defecto.'],
@@ -5025,20 +5025,29 @@ function boardStyle() {
   const k = state.org?.settings?.pinnedBoard;
   return BOARDS.some(([x]) => x === k) ? k : 'corcho';
 }
-// v0.8.5: grano del corcho; se combina con los tres corchos (con «Limpia» no hay corcho y no se ofrece)
+// Textura del corcho; se combina con los tres corchos (con «Limpia» no hay corcho y no se ofrece). Realistas (v0.8.5) y
+// dibujadas (v0.8.6)
 const GRAINS = [
   ['fino', 'Grano fino', 'Como el de una pizarra de oficina. Es la opción por defecto.'],
   ['medio', 'Grano medio', 'Se distingue cada trozo de corcho.'],
   ['grueso', 'Grano grueso', 'Más rústico, con trozos grandes.'],
 ];
+const DRAWN_GRAINS = [
+  ['motitas', 'Motitas', 'Manchitas sueltas de varios tonos.'],
+  ['trocitos', 'Trocitos', 'Recortes planos que encajan entre sí.'],
+  ['tinta', 'Tinta', 'Contornos a mano, con el color apenas corrido.'],
+];
+const isDrawnGrain = (k) => DRAWN_GRAINS.some(([x]) => x === k);
 function grainStyle() {
   const k = state.org?.settings?.pinnedGrain;
-  return GRAINS.some(([x]) => x === k) ? k : 'fino';
+  return isDrawnGrain(k) || GRAINS.some(([x]) => x === k) ? k : 'fino';
 }
-function paintBoard() {
-  const g = $('#grid-pinned');
-  g.dataset.tablero = boardStyle();
-  g.dataset.grano = grainStyle();
+// Viste el área de Fijadas, o una muestra de Ajustes, con un tablero y una textura (por defecto, los elegidos).
+// data-dibujo: marco, sombras y chinches planos, como el corcho dibujado
+function dressBoard(el, board = boardStyle(), grain = grainStyle()) {
+  el.dataset.tablero = board;
+  el.dataset.grano = grain;
+  el.toggleAttribute('data-dibujo', board !== 'limpia' && isDrawnGrain(grain));
 }
 // El corrector lo pone el navegador (PC) o el teclado (Android): ANote solo lo prende o lo apaga y explica dónde
 // se eligen los idiomas.
@@ -5065,6 +5074,7 @@ function showSettings() {
   const trash = TRASH_OPTIONS.find(([d]) => d === st.trashDays)?.[1] || `${st.trashDays} días`;
   const opt = (k, title, desc) => `<button class="picker-item ripple set-opt" data-vrem="${k}"><span class="radio${vp.mode === k ? ' on' : ''}"></span><span><strong>${title}</strong><br><small>${desc}</small></span></button>`;
   const updOpt = (k, title, desc) => `<button class="picker-item ripple set-opt" data-upd="${k}"><span class="radio${updatePref() === k ? ' on' : ''}"></span><span><strong>${title}</strong><br><small>${desc}</small></span></button>`;
+  const boardOpt = (kind, [k, title, desc]) => `<button class="picker-item ripple set-opt" data-${kind}="${k}"><span class="radio"></span><span><strong>${title}</strong><br><small>${desc}</small></span><span class="tablero-muestra${kind === 'grain' ? ' solo-corcho' : ''}" aria-hidden="true"></span></button>`;
   const go = (k, ic, title, val) => `<button class="picker-item ripple set-opt set-go" data-go="${k}">${icon(ic)}<span><strong>${title}</strong><br><small>${esc(val)}</small></span></button>`;
   openSheet(`<h2 class="sheet-title">Ajustes</h2>
     <h3 class="sheet-sub">Dictado por voz</h3>
@@ -5081,11 +5091,14 @@ function showSettings() {
       : '<p class="sheet-text set-audio">Si instalaste ANote... como app desde el navegador, mantené apretado su ícono: aparece «Dictar nota».</p>'}
     <h3 class="sheet-sub">Área de Fijadas</h3>
     <p class="sheet-text">Cómo se ve el tablero donde quedan las notas fijadas (vale en todos tus dispositivos).</p>
-    <div class="picker-list">${BOARDS.map(([k, title, desc]) => `<button class="picker-item ripple set-opt" data-board="${k}"><span class="radio${boardStyle() === k ? ' on' : ''}"></span><span><strong>${title}</strong><br><small>${desc}</small></span><span class="tablero-muestra" data-tablero="${k}" data-grano="${grainStyle()}" aria-hidden="true"></span></button>`).join('')}</div>
-    <div id="set-grain"${boardStyle() === 'limpia' ? ' hidden' : ''}>
-      <h3 class="sheet-sub">Grano del corcho</h3>
-      <p class="sheet-text">El tamaño de los trocitos. Se combina con cualquiera de los tres corchos.</p>
-      <div class="picker-list">${GRAINS.map(([k, title, desc]) => `<button class="picker-item ripple set-opt" data-grain="${k}"><span class="radio${grainStyle() === k ? ' on' : ''}"></span><span><strong>${title}</strong><br><small>${desc}</small></span><span class="tablero-muestra solo-grano" data-tablero="${boardStyle()}" data-grano="${k}" aria-hidden="true"></span></button>`).join('')}</div>
+    <div class="picker-list">${BOARDS.map((o) => boardOpt('board', o)).join('')}</div>
+    <div id="set-grain">
+      <h3 class="sheet-sub">Textura del corcho</h3>
+      <p class="sheet-text">Se combina con cualquiera de los tres corchos.</p>
+      <p class="set-grupo">Realista</p>
+      <div class="picker-list">${GRAINS.map((o) => boardOpt('grain', o)).join('')}</div>
+      <p class="set-grupo">Dibujado</p>
+      <div class="picker-list">${DRAWN_GRAINS.map((o) => boardOpt('grain', o)).join('')}</div>
     </div>
     <h3 class="sheet-sub">Corrector ortográfico</h3>
     <p class="sheet-text">Subraya en rojo las palabras que no existen en ninguno de los idiomas activados en el corrector del equipo (por ejemplo, español e inglés: una palabra se marca solo si no existe en ninguno de los dos). ${spellHelp()}</p>
@@ -5131,14 +5144,15 @@ function showSettings() {
       else if (r === 'unsupported') snackbar('El lanzador de este equipo no deja agregar accesos directos: usá el widget «Nota rápida»');
       else snackbar('No se pudo agregar el acceso directo');
     });
-    // Tablero y grano: se ven enseguida en Fijadas y en las muestras (cada tablero con el grano elegido, y al revés)
+    // Tablero y textura: se ven enseguida en Fijadas y en las muestras (cada tablero con la textura elegida, y al revés)
     const showBoard = () => {
       const b = boardStyle(); const g = grainStyle();
-      paintBoard();
-      body.querySelectorAll('[data-board]').forEach((x) => { x.querySelector('.radio').classList.toggle('on', x.dataset.board === b); x.querySelector('.tablero-muestra').dataset.grano = g; });
-      body.querySelectorAll('[data-grain]').forEach((x) => { x.querySelector('.radio').classList.toggle('on', x.dataset.grain === g); x.querySelector('.tablero-muestra').dataset.tablero = b; });
+      dressBoard($('#grid-pinned'));
+      body.querySelectorAll('[data-board]').forEach((x) => { x.querySelector('.radio').classList.toggle('on', x.dataset.board === b); dressBoard(x.querySelector('.tablero-muestra'), x.dataset.board, g); });
+      body.querySelectorAll('[data-grain]').forEach((x) => { x.querySelector('.radio').classList.toggle('on', x.dataset.grain === g); dressBoard(x.querySelector('.tablero-muestra'), b, x.dataset.grain); });
       body.querySelector('#set-grain').hidden = b === 'limpia';
     };
+    showBoard();
     body.querySelectorAll('[data-board]').forEach((b) => b.addEventListener('click', () => {
       const k = b.dataset.board;
       save({ pinnedBoard: k });
@@ -5149,7 +5163,8 @@ function showSettings() {
       const k = b.dataset.grain;
       save({ pinnedGrain: k });
       showBoard();
-      snackbar(`Corcho de ${GRAINS.find(([x]) => x === k)[1].toLowerCase()}`);
+      const name = [...GRAINS, ...DRAWN_GRAINS].find(([x]) => x === k)[1].toLowerCase();
+      snackbar(isDrawnGrain(k) ? `Corcho dibujado: ${name}` : `Corcho de ${name}`);
     }));
     body.querySelectorAll('[data-spell]').forEach((b) => b.addEventListener('click', () => {
       const on = b.dataset.spell === 'on';
